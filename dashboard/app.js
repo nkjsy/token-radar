@@ -44,30 +44,45 @@ function holdDaysFor(age) {
   if (age < 365) return 45;
   return 30;
 }
+const CHEAP_CHAINS = ['base', 'arbitrum', 'optimism', 'polygon', 'blast', 'mode', 'ink', 'zora', 'scroll', 'linea', 'mantle', 'world chain', 'solana', 'tron', 'binance', 'avalanche', 'sui', 'aptos', 'near', 'ton', 'algorand', 'starknet', 'zksync', 'plume', 'katana', 'monad', 'berachain', 'sonic', 'sei', 'celo', 'fantom', 'cronos', 'movement', 'hyperliquid', 'unichain', 'soneium'];
 function gasFor(row) {
-  const chains = (row.chains || []).map((c) => c.toLowerCase());
-  const l2 = ['base', 'arbitrum', 'optimism', 'polygon', 'blast', 'mode', 'ink', 'zora', 'scroll', 'linea', 'mantle', 'world chain'];
-  const onL2Only = chains.length > 0 && chains.every((c) => l2.some((l) => c.includes(l)));
-  const onEth = chains.some((c) => c.includes('ethereum'));
-  if (onL2Only) return { setup: 'about $1 of gas', weekly: 'under $1 of gas a week' };
-  if (onEth) return { setup: 'about $8 to $25 of gas on Ethereum', weekly: 'about $3 of gas a week' };
+  const chain = ((row.chains && row.chains[0]) || '').toLowerCase();
+  if (chain.includes('ethereum')) return { setup: 'about $8 to $25 of gas on Ethereum', weekly: 'about $3 of gas a week' };
+  if (CHEAP_CHAINS.some((l) => chain.includes(l))) return { setup: 'about $1 of gas', weekly: 'under $1 of gas a week' };
   return { setup: 'a few dollars of gas', weekly: 'about $2 of gas a week' };
+}
+function article(name) {
+  return /^[aeiou]/i.test(name) ? 'an' : 'a';
 }
 function actionFor(row, capital, chain) {
   const c = (row.category || '').toLowerCase();
   const name = row.name;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
+  if (c.includes('yield')) return `Deposit $${capital} of USDC into ${article(name)} ${name} vault on ${chain} and keep the shares.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${name} and use the bridged funds in its app.`;
   if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt.`;
   if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedge.`;
   if (c.includes('prediction')) return `Fund $${capital} and place one market position on ${name}.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit $${capital} into ${article(name)} ${name} vault on ${chain} and keep the shares.`;
   if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain}.`;
   if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield asset on ${chain} and hold it.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy.`;
   if (c.includes('anchor') || c.includes('farm')) return `Deposit $${capital} of USDC into ${name}'s farm on ${chain} and keep the position open.`;
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
+}
+function weeklyFor(row) {
+  const c = (row.category || '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'Borrow a small amount against the supply and repay it, or top up the collateral.';
+  if (c.includes('yield') || c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Check the vault's points page and top up a small amount if the vault allows.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return 'Swap a small amount or add a little liquidity in the main pool.';
+  if (c.includes('bridge')) return 'Bridge a small amount again so the route stays active.';
+  if (c.includes('staking') || c.includes('restak')) return 'Check the staking rewards and restake a small amount.';
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return 'Open and close one small position.';
+  if (c.includes('prediction')) return 'Place one small market position.';
+  if (c.includes('stable')) return 'Mint or redeem a small amount of the stable asset.';
+  if (c.includes('rwa')) return 'Check the yield accrual and hold the position.';
+  return 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.';
 }
 function farmSteps(row) {
   const chain = (row.chains && row.chains[0]) || 'its main chain';
@@ -78,7 +93,7 @@ function farmSteps(row) {
   const steps = [
     { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
     { text: action, cost: `$${capital} of capital and ${gas.setup}`, time: '15 minutes to set up' },
-    { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: gas.weekly, time: '10 minutes a week' },
+    { text: weeklyFor(row), cost: gas.weekly, time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
     { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
     { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' },
@@ -166,12 +181,13 @@ function renderBoard() {
 
 function renderModel() {
   $('model-list').innerHTML = `
-    <li><b>Base multiple</b> — the median market-cap-per-TVL of live-token protocols in the same category (${D.category_multiples.filter((c) => !c.fallback).length} categories have 3+ comparables); the global median ${D.global_multiple.toFixed(2)} where a category has fewer. Clamped to ${D.model.multiple_floor}–${D.model.multiple_cap.toFixed(2)}.</li>
+    <li><b>Base multiple</b> — the median market-cap-per-TVL of live-token protocols in the same category (${D.category_multiples.filter((c) => !c.fallback).length} categories have 3+ comparables); the global median ${D.global_multiple.toFixed(2)} where a category has fewer. Clamped to ${D.model.multiple_floor}–${D.model.multiple_cap.toFixed(2)}: the floor keeps a thinly-traded category from scoring near zero without inflating it.</li>
+    <li><b>Thin categories</b> — ${D.rows.filter((r) => r.comparables < D.model.min_comparables).length} of ${D.rows.length} rows sit in a category with fewer than ${D.model.min_comparables} live comparables and use the global median instead of a category multiple.</li>
     <li><b>Growth</b> — 7-day TVL change, clamped to ${D.model.growth_floor}%…+${D.model.growth_cap}%, weighted ${D.model.growth_weight}.</li>
     <li><b>Maturity</b> — ${D.model.maturity_floor} + age/${D.model.maturity_days} × ${D.model.maturity_range}, age unknown counts as ${D.model.unknown_age_days} days.</li>
     <li><b>Top row</b> — ${esc(D.rows[0].name)} at ${fmtMoney(D.rows[0].implied_value_usd)}; the board’s implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
   $('multiples').innerHTML = `<tr><th>Category</th><th class="num">Multiple</th><th class="num">Live comps</th></tr>` +
-    D.category_multiples.slice(0, 8).map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${c.multiple.toFixed(3)}${c.fallback ? ' *' : ''}</td><td class="num">${c.comparables}</td></tr>`).join('') +
+    D.category_multiples.map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${c.multiple.toFixed(3)}${c.fallback ? ' *' : ''}</td><td class="num">${c.comparables}</td></tr>`).join('') +
     `<tr><td colspan="3" class="sub">* fewer than ${D.model.min_comparables} live comparables — the global median ${D.global_multiple.toFixed(2)} is used.</td></tr>`;
   $('gw-val').textContent = state.gw.toFixed(2);
   $('mf-val').textContent = state.mf.toFixed(2);
@@ -224,7 +240,16 @@ function openDetail(slug, live) {
     const tvlRank = [...D.rows].sort((a, b) => b.tvl_usd - a.tvl_usd).findIndex((r) => r.slug === row.slug) + 1;
     const catRank = D.rows.filter((r) => r.category === row.category).sort((a, b) => b.implied_value_usd - a.implied_value_usd).findIndex((r) => r.slug === row.slug) + 1;
     const comp = D.category_comps[row.category || 'Other'];
-    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. Its ${row.category || 'Other'} category trades at a ${row.category_multiple.toFixed(3)}× market-cap-per-TVL multiple${comp && comp.fallback ? ` (fewer than ${D.model.min_comparables} live comparables, so the global median ${D.global_multiple.toFixed(2)} is used)` : ` (median of ${row.comparables} live-token comparables)`}, its TVL moved ${fmtPct(row.change_7d)} over 7 days, and it has run ${fmtAge(row.age_days)} with no token on record.`;
+    let thin = '';
+    if (comp && comp.fallback && comp.rows.length > 0) {
+      const mults = comp.rows.map((c) => (c.tvl_usd > 0 ? c.mcap_usd / c.tvl_usd : 0)).sort((a, b) => a - b);
+      const med = mults.length % 2 === 1 ? mults[mults.length >> 1] : (mults[(mults.length >> 1) - 1] + mults[mults.length >> 1]) / 2;
+      if (med > D.global_multiple * 2 || med < D.global_multiple * 0.5) {
+        const n = comp.rows.length;
+        thin = ` The category's ${n} live comparable${n === 1 ? '' : 's'} trade${n === 1 ? 's' : ''} at a median ${med.toFixed(2)}×, too thin a market to price this protocol, so the global median is the steadier price`;
+      }
+    }
+    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. Its ${row.category || 'Other'} category trades at a ${row.category_multiple.toFixed(3)}× market-cap-per-TVL multiple${comp && comp.fallback ? ` (fewer than ${D.model.min_comparables} live comparables, so the global median ${D.global_multiple.toFixed(2)} is used)` : ` (median of ${row.comparables} live-token comparables)`}${thin}, its TVL moved ${fmtPct(row.change_7d)} over 7 days, and it has run ${fmtAge(row.age_days)} with no token on record.`;
     $('d-model').innerHTML = `
       <tr><th>TVL</th><td class="num">${fmtMoney(row.tvl_usd)}</td></tr>
       <tr><th>× category multiple</th><td class="num">${row.category_multiple.toFixed(3)} (${row.comparables} live comparables${comp && comp.fallback ? ', global fallback' : ''})</td></tr>

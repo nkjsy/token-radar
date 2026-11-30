@@ -1,16 +1,18 @@
-// The token radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the floor that the watchlist's own rule would keep: no token on record,
-// not a wrapped, staked or bridged product, not a versioned pool, not an exchange. The snapshot's
-// live-token protocols are kept apart and shown as the market's own values, never mixed into the
-// ranked board.
+// not a wrapped, staked or bridged product, not a versioned pool, not an exchange. The snapshot
+// carries no parentProtocol field, so below the floor the rule is applied as far as the snapshot's
+// own fields allow; the 40 watchlist rows are exact, and the early rows are the ones the rule
+// keeps from those fields. The snapshot's live-token protocols are kept apart and shown as the
+// market's own values, never mixed into the ranked board.
 //
 // Implied value follows only from the snapshot's own figures, and from nothing else:
 //
 //   multiple   = the category's comparable multiple: the median market-cap-per-TVL of the
 //                live-token protocols in the same category (at least 3 of them), else the
-//                global median over all live-token protocols; clamped to [0.05, 2.0]
+//                global median over all live-token protocols; clamped to [0.01, 2.0]
 //   base       = tvl_usd x multiple
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
@@ -21,6 +23,11 @@
 // whose live tokens trade richly against their TVL (Dexs) values its pre-token peers richly, and a
 // category whose live tokens trade thinly (capital allocators) values them thinly. No protocol name
 // is ever special-cased: the same function scores every row.
+//
+// The floor of the clamp is 0.01, not 0.05: it keeps a thinly-traded category from scoring near
+// zero without inflating it. The Onchain Capital Allocator median is 0.006 on three comparables,
+// and a 0.05 floor priced its protocols 8x above their own comparables; at 0.01 the markup is
+// under 2x. The cap of 2.0 binds no category with three or more comparables on this snapshot.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -67,13 +74,13 @@ export const MODEL: ModelConstants = {
   maturity_range: 0.4,
   maturity_days: 1095,
   unknown_age_days: 365,
-  multiple_floor: 0.05,
+  multiple_floor: 0.01,
   multiple_cap: 2.0,
   min_comparables: 3,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -370,15 +377,29 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The gas a position costs, from the chains the protocol runs on. */
+/**
+ * The gas a position costs, from the chain the farm action runs on (the protocol's first
+ * chain, which actionFor also uses): a deposit on Base costs about $1 however many other
+ * chains the protocol also counts TVL on, while a deposit on Ethereum costs $8 to $25.
+ * Pricing the whole chain list at once charged the Ethereum price to any protocol that
+ * merely also runs on Ethereum.
+ */
+const CHEAP_CHAINS = [
+  'base', 'arbitrum', 'optimism', 'polygon', 'blast', 'mode', 'ink', 'zora', 'scroll', 'linea', 'mantle', 'world chain',
+  'solana', 'tron', 'binance', 'avalanche', 'sui', 'aptos', 'near', 'ton', 'algorand', 'starknet', 'zksync', 'plume',
+  'katana', 'monad', 'berachain', 'sonic', 'sei', 'celo', 'fantom', 'cronos', 'movement', 'hyperliquid', 'unichain', 'soneium',
+];
+
 function gasFor(p: SnapshotProtocol): { setup: string; weekly: string } {
-  const chains = p.chains.map((c) => c.toLowerCase());
-  const l2 = ['base', 'arbitrum', 'optimism', 'polygon', 'blast', 'mode', 'ink', 'zora', 'scroll', 'linea', 'mantle', 'world chain'];
-  const onL2Only = chains.length > 0 && chains.every((c) => l2.some((l) => c.includes(l)));
-  const onEth = chains.some((c) => c.includes('ethereum'));
-  if (onL2Only) return { setup: 'about $1 of gas', weekly: 'under $1 of gas a week' };
-  if (onEth) return { setup: 'about $8 to $25 of gas on Ethereum', weekly: 'about $3 of gas a week' };
+  const chain = (p.chains[0] ?? '').toLowerCase();
+  if (chain.includes('ethereum')) return { setup: 'about $8 to $25 of gas on Ethereum', weekly: 'about $3 of gas a week' };
+  if (CHEAP_CHAINS.some((l) => chain.includes(l))) return { setup: 'about $1 of gas', weekly: 'under $1 of gas a week' };
   return { setup: 'a few dollars of gas', weekly: 'about $2 of gas a week' };
+}
+
+/** "a" or "an" for a protocol's name, by its first letter. */
+function article(name: string): string {
+  return /^[aeiou]/i.test(name) ? 'an' : 'a';
 }
 
 /** The category's one action, in the words a farmer can follow. */
@@ -386,17 +407,33 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   const c = (p.category ?? '').toLowerCase();
   const name = p.name;
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply $${capital} of USDC to ${name} on ${chain} and keep the position open.`;
-  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
+  if (c.includes('yield')) return `Deposit $${capital} of USDC into ${article(name)} ${name} vault on ${chain} and keep the shares.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return `Provide $${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.`;
   if (c.includes('bridge')) return `Bridge $${capital} of USDC to ${chain} through ${name} and use the bridged funds in its app.`;
   if (c.includes('staking') || c.includes('restak')) return `Stake $${capital} of the chain's staking asset through ${name} and keep the receipt.`;
   if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return `Deposit $${capital} of USDC as margin on ${name} and open one small hedge.`;
   if (c.includes('prediction')) return `Fund $${capital} and place one market position on ${name}.`;
-  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit $${capital} into a ${name} vault on ${chain} and keep the shares.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit $${capital} into ${article(name)} ${name} vault on ${chain} and keep the shares.`;
   if (c.includes('stable')) return `Mint or deposit $${capital} of the stable asset through ${name} on ${chain}.`;
   if (c.includes('rwa')) return `Mint $${capital} of the protocol's yield asset on ${chain} and hold it.`;
   if (c.includes('insurance')) return `Buy $${capital} of cover from ${name} on ${chain} and keep the policy.`;
   if (c.includes('anchor') || c.includes('farm')) return `Deposit $${capital} of USDC into ${name}'s farm on ${chain} and keep the position open.`;
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
+}
+
+/** The weekly qualifying action, by category: the same rule as the main action, in weekly form. */
+function weeklyFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'Borrow a small amount against the supply and repay it, or top up the collateral.';
+  if (c.includes('yield') || c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Check the vault's points page and top up a small amount if the vault allows.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return 'Swap a small amount or add a little liquidity in the main pool.';
+  if (c.includes('bridge')) return 'Bridge a small amount again so the route stays active.';
+  if (c.includes('staking') || c.includes('restak')) return 'Check the staking rewards and restake a small amount.';
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return 'Open and close one small position.';
+  if (c.includes('prediction')) return 'Place one small market position.';
+  if (c.includes('stable')) return 'Mint or redeem a small amount of the stable asset.';
+  if (c.includes('rwa')) return 'Check the yield accrual and hold the position.';
+  return 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.';
 }
 
 /**
@@ -421,7 +458,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+      text: weeklyFor(p),
       cost: gas.weekly,
       time: '10 minutes a week',
     },
