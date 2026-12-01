@@ -5,7 +5,7 @@ snapshot of every protocol, find the ones that still record no token and are not
 staked or bridged product of one that trades, rank them by what a launch would be worth, and
 hand in a dashboard showing the board, a detail view per protocol, and the steps to farm it.
 
-## Model (radar-3)
+## Model (radar-4)
 
 Implied value follows only from the snapshot's own figures:
 
@@ -22,7 +22,10 @@ implied = TVL x category multiple x growth x maturity
 - **Maturity** — 0.60 + age/1095 × 0.40; age unknown counts as 365 days.
 - **Farm plans** — the action follows the protocol's category (a vault deposit for a yield
   protocol, liquidity for a DEX, a supply for a lender), the gas is priced on the chain the
-  action runs on, and the weekly step is the same rule in weekly form.
+  action runs on, and the weekly step is the same rule in weekly form. Every step carries a
+  fact of the row itself — the chain in the setup, the 7-day TVL move in the weekly step, the
+  age in the claim step, the capital and chain in the log step — so two rows' plans differ in
+  more than the action verb.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)
 plus the 138 pre-token protocols below the floor that the watchlist's own rule keeps — 178 rows.

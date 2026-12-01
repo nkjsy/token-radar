@@ -84,19 +84,24 @@ function weeklyFor(row) {
   if (c.includes('rwa')) return 'Check the yield accrual and hold the position.';
   return 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.';
 }
+function growthNote(row) {
+  if (row.change_7d === null || row.change_7d === undefined) return 'Its 7-day TVL change is unreported, so keep the weekly action going while the position is open.';
+  return `Its TVL moved ${fmtPct(row.change_7d)} in 7 days, so keep the weekly action going while the position is open.`;
+}
 function farmSteps(row) {
   const chain = (row.chains && row.chains[0]) || 'its main chain';
   const capital = capitalFor(row);
   const hold = holdDaysFor(row.age_days);
   const gas = gasFor(row);
   const action = actionFor(row, capital, chain);
+  const agePart = row.age_days === null || row.age_days === undefined ? 'has no listing date on record' : `has run ${fmtAge(row.age_days)} with no token on record`;
   const steps = [
-    { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+    { text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
     { text: action, cost: `$${capital} of capital and ${gas.setup}`, time: '15 minutes to set up' },
-    { text: weeklyFor(row), cost: gas.weekly, time: '10 minutes a week' },
+    { text: `${weeklyFor(row)} ${growthNote(row)}`, cost: gas.weekly, time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
-    { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-    { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' },
+    { text: `${row.name} ${agePart} — before you withdraw, open its own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+    { text: `Write the wallet, the $${capital} position on ${chain}, and every transaction in a farm log so you can repeat the position or unwind it.`, cost: 'nothing but the log', time: '5 minutes' },
   ];
   return steps.map((s) => `${s.text} Cost: ${s.cost}. Time: ${s.time}.`);
 }

@@ -1,4 +1,4 @@
-// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the floor that the watchlist's own rule would keep: no token on record,
@@ -80,7 +80,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -436,9 +436,27 @@ function weeklyFor(p: SnapshotProtocol): string {
   return 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.';
 }
 
+/** The protocol's age in the words the dashboard's detail view uses: 5d, 1.5mo, 1.5y, unknown. */
+function ageText(age: number | null): string {
+  if (age === null || age === undefined) return 'unknown';
+  if (age < 30) return `${age}d`;
+  if (age < 365) return `${(age / 30).toFixed(1)}mo`;
+  return `${(age / 365).toFixed(1)}y`;
+}
+
+/** The weekly step's second sentence: the protocol's own 7-day TVL move, or its absence. */
+function growthNote(p: SnapshotProtocol): string {
+  if (p.change_7d === null) return 'Its 7-day TVL change is unreported, so keep the weekly action going while the position is open.';
+  const sign = p.change_7d >= 0 ? '+' : '';
+  return `Its TVL moved ${sign}${p.change_7d.toFixed(1)}% in 7 days, so keep the weekly action going while the position is open.`;
+}
+
 /**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived from
  * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
+ * Every step carries a fact of the row itself — the chain in the setup, the 7-day TVL move in the
+ * weekly step, the age in the claim step, the capital and chain in the log step — so two rows'
+ * plans differ in more than the action verb.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -446,9 +464,10 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const hold = holdDaysFor(age);
   const gas = gasFor(p);
   const action = actionFor(p, capital, chain);
+  const agePart = age === null ? 'has no listing date on record' : `has run ${ageText(age)} with no token on record`;
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+      text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
@@ -458,7 +477,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
-      text: weeklyFor(p),
+      text: `${weeklyFor(p)} ${growthNote(p)}`,
       cost: gas.weekly,
       time: '10 minutes a week',
     },
@@ -468,12 +487,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+      text: `${p.name} ${agePart} — before you withdraw, open its own points or rewards page and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
+      text: `Write the wallet, the $${capital} position on ${chain}, and every transaction in a farm log so you can repeat the position or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
