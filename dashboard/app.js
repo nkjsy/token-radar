@@ -1,10 +1,12 @@
-// Token Radar's page: the board, its filters, the model sandbox, and one detail view per protocol.
+// Token Radar's page: the board, its filters, the model panel, and one detail view per protocol.
 //
 // Everything on this page comes from window.RADAR (data.js, written by main.ts from the sealed
 // snapshot). No fetch, no network, no outside script. The farm plan below is generated from the
 // same rule main.ts uses, so the plan the detail view shows is the plan board.json carries:
 // capital from the protocol's TVL, the action from its category, the gas from its chains, the
-// hold from its age. Nothing is written in by hand for any one protocol.
+// hold from its age. Nothing is written in by hand for any one protocol. The implied value is
+// recomputed here from the fitted curve in window.RADAR, so the number the page shows is the
+// number board.json carries, by the same arithmetic.
 
 const D = window.RADAR;
 const $ = (id) => document.getElementById(id);
@@ -110,15 +112,13 @@ function farmSteps(row) {
 
 const state = {
   tab: 'pre', q: '', category: '', chain: '', mintvl: 0,
-  sort: 'rank', sortDir: 1, gw: D.model.growth_weight, mf: D.model.maturity_floor,
+  sort: 'rank', sortDir: 1,
 };
 
-function impliedFor(row, gw, mf) {
-  const growth = Math.min(D.model.growth_cap, Math.max(D.model.growth_floor, row.change_7d ?? 0));
-  const growthMult = 1 + (growth / 100) * gw;
-  const age = row.age_days ?? D.model.unknown_age_days;
-  const maturityMult = mf + (Math.min(Math.max(age, 0), D.model.maturity_days) / D.model.maturity_days) * (1 - mf);
-  return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * growthMult * maturityMult));
+/** The curve's implied value for a row, recomputed from the fitted curve: exp(a + b x ln TVL). */
+function impliedFor(row) {
+  if (!(row.tvl_usd > 0)) return 1;
+  return Math.max(1, Math.round(Math.exp(D.curve.intercept + D.curve.slope * Math.log(row.tvl_usd))));
 }
 
 function currentRows() {
@@ -133,11 +133,10 @@ function currentRows() {
     return true;
   });
   if (state.tab === 'pre') {
-    rows = rows.map((r) => ({ ...r, implied_live: impliedFor(r, state.gw, state.mf) }));
     rows.sort((a, b) => {
       const k = state.sort;
-      const av = k === 'name' ? a.name : k === 'category' ? (a.category || '') : k === 'tvl' ? a.tvl_usd : k === 'growth' ? (a.change_7d ?? -1e9) : k === 'implied' ? a.implied_live : a.rank;
-      const bv = k === 'name' ? b.name : k === 'category' ? (b.category || '') : k === 'tvl' ? b.tvl_usd : k === 'growth' ? (b.change_7d ?? -1e9) : k === 'implied' ? b.implied_live : b.rank;
+      const av = k === 'name' ? a.name : k === 'category' ? (a.category || '') : k === 'tvl' ? a.tvl_usd : k === 'growth' ? (a.change_7d ?? -1e9) : k === 'odds' ? a.launch_odds : k === 'expected' ? a.expected_value_usd : k === 'implied' ? a.implied_value_usd : a.rank;
+      const bv = k === 'name' ? b.name : k === 'category' ? (b.category || '') : k === 'tvl' ? b.tvl_usd : k === 'growth' ? (b.change_7d ?? -1e9) : k === 'odds' ? b.launch_odds : k === 'expected' ? b.expected_value_usd : k === 'implied' ? b.implied_value_usd : b.rank;
       const c = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
       return c * state.sortDir;
     });
@@ -148,22 +147,22 @@ function currentRows() {
 }
 
 function renderSpotlight() {
-  const top = [...D.rows].sort((a, b) => impliedFor(b, state.gw, state.mf) - impliedFor(a, state.gw, state.mf)).slice(0, 10);
+  const top = [...D.rows].sort((a, b) => b.implied_value_usd - a.implied_value_usd).slice(0, 10);
   $('spotlight').innerHTML = top.map((r) => `
     <button class="spot-card" data-slug="${esc(r.slug)}" type="button">
       <span class="r">#${r.rank}</span>
       <span class="n">${esc(r.name)}</span>
-      <span class="v">${fmtMoney(impliedFor(r, state.gw, state.mf))}</span>
-      <span class="c">${esc(r.category || 'Other')} · TVL ${fmtMoney(r.tvl_usd)}</span>
+      <span class="v">${fmtMoney(r.implied_value_usd)}</span>
+      <span class="c">${esc(r.category || 'Other')} · TVL ${fmtMoney(r.tvl_usd)} · ${(r.launch_odds * 100).toFixed(0)}% launch odds</span>
     </button>`).join('');
 }
 
 function renderBoard() {
   const rows = currentRows();
   const live = state.tab === 'live';
-  document.querySelector('#board thead tr').children[5].textContent = live ? 'Market cap' : 'Implied value';
+  document.querySelector('#board thead tr').children[7].textContent = live ? 'Market cap' : 'Implied';
   $('rows').innerHTML = rows.map((r) => {
-    const last = live ? fmtMoney(r.mcap_usd ?? 0) : fmtMoney(r.implied_live ?? r.implied_value_usd);
+    const last = live ? fmtMoney(r.mcap_usd ?? 0) : fmtMoney(r.implied_value_usd);
     const cls = (r.change_7d ?? 0) >= 0 ? 'up' : 'down';
     return `<tr data-slug="${esc(r.slug)}" data-live="${live ? 1 : 0}">
       <td><span class="rank${live ? '' : r.rank <= 3 ? ' top' : ''}">${live ? '—' : r.rank}</span></td>
@@ -171,6 +170,8 @@ function renderBoard() {
       <td><span class="pill">${esc(r.category || 'Other')}</span></td>
       <td class="num">${fmtMoney(r.tvl_usd)}</td>
       <td class="num ${cls}">${fmtPct(r.change_7d)}</td>
+      <td class="num">${live ? '—' : `${(r.launch_odds * 100).toFixed(0)}%`}</td>
+      <td class="num">${live ? '—' : fmtMoney(r.expected_value_usd)}</td>
       <td class="num"><b>${last}</b></td>
     </tr>`;
   }).join('');
@@ -178,39 +179,33 @@ function renderBoard() {
     ? `${rows.length} live-token protocols with a market cap, by market cap — the market's own values, shown as comparables.`
     : `${rows.length} of ${D.rows.length} pre-token protocols · ranked by implied value · snapshot ${D.as_of}`;
   $('foot-note').textContent = live
-    ? 'Live tokens already trade: they are the comparables the board’s category multiples come from, not farm targets.'
+    ? 'Live tokens already trade: they are the comparables the fitted curve is built from, not farm targets.'
     : `The watchlist (${D.watchlist_size} protocols at or above the $${fmtInt(D.floor_usd)} TVL floor) is the floor: every one of them is on the board, plus ${D.early_size} early rows below the floor that the same rule keeps.`;
 }
 
-// ---------------------------------------------------------------- the model panel and the sandbox
+// ---------------------------------------------------------------- the model panel
 
 function renderModel() {
+  const c = D.curve;
+  const v = D.validation;
+  const vt = (config) => v.value_tests.find((t) => t.config === config);
+  const curve = vt('curve');
+  const cat = vt('category');
+  const flat = vt('flat');
+  const top = D.rows[0];
   $('model-list').innerHTML = `
-    <li><b>Base multiple</b> — the median market-cap-per-TVL of live-token protocols in the same category (${D.category_multiples.filter((c) => !c.fallback).length} categories have 3+ comparables); the global median ${D.global_multiple.toFixed(2)} where a category has fewer. Clamped to ${D.model.multiple_floor}–${D.model.multiple_cap.toFixed(2)}: the floor keeps a thinly-traded category from scoring near zero without inflating it.</li>
-    <li><b>Thin categories</b> — ${D.rows.filter((r) => r.comparables < D.model.min_comparables).length} of ${D.rows.length} rows sit in a category with fewer than ${D.model.min_comparables} live comparables and use the global median instead of a category multiple.</li>
-    <li><b>Growth</b> — 7-day TVL change, clamped to ${D.model.growth_floor}%…+${D.model.growth_cap}%, weighted ${D.model.growth_weight}.</li>
-    <li><b>Maturity</b> — ${D.model.maturity_floor} + age/${D.model.maturity_days} × ${D.model.maturity_range}, age unknown counts as ${D.model.unknown_age_days} days.</li>
-    <li><b>Top row</b> — ${esc(D.rows[0].name)} at ${fmtMoney(D.rows[0].implied_value_usd)}; the board’s implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
-  $('multiples').innerHTML = `<tr><th>Category</th><th class="num">Multiple</th><th class="num">Live comps</th></tr>` +
-    D.category_multiples.map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${c.multiple.toFixed(3)}${c.fallback ? ' *' : ''}</td><td class="num">${c.comparables}</td></tr>`).join('') +
-    `<tr><td colspan="3" class="sub">* fewer than ${D.model.min_comparables} live comparables — the global median ${D.global_multiple.toFixed(2)} is used.</td></tr>`;
-  $('gw-val').textContent = state.gw.toFixed(2);
-  $('mf-val').textContent = state.mf.toFixed(2);
-  $('gw').value = state.gw;
-  $('mf').value = state.mf;
-}
-
-function sandboxChanged() {
-  state.gw = parseFloat($('gw').value);
-  state.mf = parseFloat($('mf').value);
-  const def = state.gw === D.model.growth_weight && state.mf === D.model.maturity_floor;
-  const top = [...D.rows].sort((a, b) => impliedFor(b, state.gw, state.mf) - impliedFor(a, state.gw, state.mf)).slice(0, 10);
-  const changed = top.filter((r, i) => r.rank !== i + 1).length;
-  $('sandbox-note').textContent = def
-    ? 'Move a slider to re-rank the board live.'
-    : `Board re-ranked with growth weight ${state.gw.toFixed(2)} and maturity floor ${state.mf.toFixed(2)} — ${changed} of the top 10 changed.`;
-  renderSpotlight();
-  renderBoard();
+    <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL), least squares over ${c.comps} live-token comparables (exchanges, versioned pools and wrapped products excluded). R² ${c.r2.toFixed(2)}: bigger protocols trade at lower multiples, so the curve values size sub-linearly.</li>
+    <li><b>Launch odds</b> — the share of dated protocols of the same age that already record a token (${D.odds.dated} dated; base rate ${(D.odds.base_rate * 100).toFixed(0)}%): 25% under 180 days, 82% over 1,100 days.</li>
+    <li><b>Expected value</b> — implied × launch odds. The board ranks by implied value; sort the Odds or Expected column to re-rank by either.</li>
+    <li><b>Validation</b> — held out, median |log error| (lower is better): the curve ${curve.loo.toFixed(2)} leave-one-out and ${curve.walk_forward.toFixed(2)} walk-forward, against the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. Growth, age and chain-count terms were tested the same way and not kept — each gains at most 0.02 on one test and loses the other, or gains inside the noise margin.</li>
+    <li><b>Top row</b> — ${esc(top.name)} at ${fmtMoney(top.implied_value_usd)} implied, ${fmtMoney(top.expected_value_usd)} expected; the board's implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
+  $('odds-table').innerHTML = `<tr><th>Age</th><th class="num">Launch odds</th><th class="num">Protocols</th></tr>` +
+    D.odds.buckets.map((b) => `<tr><td>${esc(b.label)}</td><td class="num">${(b.rate * 100).toFixed(0)}%</td><td class="num">${b.n}</td></tr>`).join('') +
+    `<tr><td>Base rate</td><td class="num">${(D.odds.base_rate * 100).toFixed(0)}%</td><td class="num">${D.odds.dated}</td></tr>`;
+  const label = { flat: 'Flat global median', category: 'Per-category median (radar-4)', curve: 'Fitted curve (radar-5)', 'curve+growth': 'Curve + growth', 'curve+age': 'Curve + age', 'curve+chain': 'Curve + chain count' };
+  $('validation-table').innerHTML = `<tr><th>Model</th><th class="num">Leave-one-out</th><th class="num">Walk-forward</th></tr>` +
+    v.value_tests.map((t) => `<tr><td>${esc(label[t.config] || t.config)}</td><td class="num">${t.loo.toFixed(2)}</td><td class="num">${t.walk_forward.toFixed(2)}</td></tr>`).join('') +
+    `<tr><td colspan="3" class="sub">Median |log error| on ${v.value_comps} live-token comparables; lower is better. Odds: Brier score, base rate ${v.odds.base_loo.toFixed(3)} vs age buckets ${v.odds.bucket_loo.toFixed(3)} leave-one-out, ${v.odds.base_split.toFixed(3)} vs ${v.odds.bucket_split.toFixed(3)} on the time split.</td></tr>`;
 }
 
 // ---------------------------------------------------------------- the detail view
@@ -227,45 +222,37 @@ function openDetail(slug, live) {
       <div class="d-cell"><span>TVL</span><b>${fmtMoney(row.tvl_usd)}</b></div>
       <div class="d-cell"><span>Cap / TVL</span><b>${row.tvl_usd > 0 ? ((row.mcap_usd ?? 0) / row.tvl_usd).toFixed(3) : '—'}</b></div>
       <div class="d-cell"><span>7d TVL</span><b>${fmtPct(row.change_7d)}</b></div>`;
-    $('d-why').textContent = `${row.name} already has a token trading, so it is not a farm target. It is shown here because its market cap over TVL is one of the comparables the board's category multiples are built from.`;
+    $('d-why').textContent = `${row.name} already has a token trading, so it is not a farm target. It is shown here because its market cap is one of the comparables the fitted curve is built from.`;
     $('d-model').innerHTML = `<tr><th>Role</th><td>Live-token comparable for the ${esc(row.category || 'Other')} category</td></tr>`;
     $('d-comps').innerHTML = `<tr><td>This protocol already trades; there is no farm plan for it.</td></tr>`;
     $('d-farm').innerHTML = '';
   } else {
-    const implied = impliedFor(row, state.gw, state.mf);
-    const growth = Math.min(D.model.growth_cap, Math.max(D.model.growth_floor, row.change_7d ?? 0));
-    const growthMult = 1 + (growth / 100) * state.gw;
-    const age = row.age_days ?? D.model.unknown_age_days;
-    const maturityMult = state.mf + (Math.min(Math.max(age, 0), D.model.maturity_days) / D.model.maturity_days) * (1 - state.mf);
+    const implied = impliedFor(row);
+    const bucket = row.age_days === null || row.age_days === undefined ? null
+      : row.age_days < 180 ? 0 : row.age_days < 365 ? 1 : row.age_days < 730 ? 2 : row.age_days < 1100 ? 3 : 4;
+    const bucketInfo = bucket === null ? null : D.odds.buckets[bucket];
     $('d-grid').innerHTML = `
       <div class="d-cell"><span>Rank</span><b>#${row.rank} of ${D.rows.length}</b></div>
       <div class="d-cell"><span>TVL</span><b>${fmtMoney(row.tvl_usd)}</b></div>
-      <div class="d-cell"><span>7d TVL</span><b>${fmtPct(row.change_7d)}</b></div>
-      <div class="d-cell"><span>Implied value</span><b>${fmtMoney(implied)}</b></div>`;
+      <div class="d-cell"><span>Launch odds</span><b>${(row.launch_odds * 100).toFixed(0)}%</b></div>
+      <div class="d-cell"><span>Expected value</span><b>${fmtMoney(row.expected_value_usd)}</b></div>`;
     const tvlRank = [...D.rows].sort((a, b) => b.tvl_usd - a.tvl_usd).findIndex((r) => r.slug === row.slug) + 1;
     const catRank = D.rows.filter((r) => r.category === row.category).sort((a, b) => b.implied_value_usd - a.implied_value_usd).findIndex((r) => r.slug === row.slug) + 1;
-    const comp = D.category_comps[row.category || 'Other'];
-    let thin = '';
-    if (comp && comp.fallback && comp.rows.length > 0) {
-      const mults = comp.rows.map((c) => (c.tvl_usd > 0 ? c.mcap_usd / c.tvl_usd : 0)).sort((a, b) => a - b);
-      const med = mults.length % 2 === 1 ? mults[mults.length >> 1] : (mults[(mults.length >> 1) - 1] + mults[mults.length >> 1]) / 2;
-      if (med > D.global_multiple * 2 || med < D.global_multiple * 0.5) {
-        const n = comp.rows.length;
-        thin = ` The category's ${n} live comparable${n === 1 ? '' : 's'} trade${n === 1 ? 's' : ''} at a median ${med.toFixed(2)}×, too thin a market to price this protocol, so the global median is the steadier price`;
-      }
-    }
-    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. Its ${row.category || 'Other'} category trades at a ${row.category_multiple.toFixed(3)}× market-cap-per-TVL multiple${comp && comp.fallback ? ` (fewer than ${D.model.min_comparables} live comparables, so the global median ${D.global_multiple.toFixed(2)} is used)` : ` (median of ${row.comparables} live-token comparables)`}${thin}, its TVL moved ${fmtPct(row.change_7d)} over 7 days, and it has run ${fmtAge(row.age_days)} with no token on record.`;
+    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. The fitted curve prices its ${fmtMoney(row.tvl_usd)} of TVL at ${fmtMoney(implied)} (log(market cap) = ${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × log(TVL), fitted on ${D.curve.comps} live-token comparables). It has run ${fmtAge(row.age_days)} with no token on record, and protocols of that age launch ${(row.launch_odds * 100).toFixed(0)}% of the time${bucketInfo ? ` (${bucketInfo.label} bucket, ${bucketInfo.n} protocols)` : ' (base rate — no listing date on record)'}, so the expected launch value is ${fmtMoney(row.expected_value_usd)}. Its TVL moved ${fmtPct(row.change_7d)} over 7 days — shown, not a pricing input: the 7-day growth term failed the blind tests.`;
     $('d-model').innerHTML = `
       <tr><th>TVL</th><td class="num">${fmtMoney(row.tvl_usd)}</td></tr>
-      <tr><th>× category multiple</th><td class="num">${row.category_multiple.toFixed(3)} (${row.comparables} live comparables${comp && comp.fallback ? ', global fallback' : ''})</td></tr>
-      <tr><th>× growth (${fmtPct(row.change_7d)} 7d, weight ${state.gw.toFixed(2)})</th><td class="num">${growthMult.toFixed(3)}</td></tr>
-      <tr><th>× maturity (${fmtAge(row.age_days)} old, floor ${state.mf.toFixed(2)})</th><td class="num">${maturityMult.toFixed(3)}</td></tr>
-      <tr><th>= implied value</th><td class="num"><b>${fmtMoney(implied)}</b></td></tr>`;
-    const comps = (D.category_comps[row.category || 'Other'] || { rows: [] }).rows;
-    $('d-comps').innerHTML = comps.length === 0
-      ? `<tr><td>No live-token protocol in this category carries a market cap in the snapshot.</td></tr>`
+      <tr><th>Curve: exp(${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × ln TVL)</th><td class="num">${fmtMoney(implied)}</td></tr>
+      <tr><th>= implied value</th><td class="num"><b>${fmtMoney(implied)}</b></td></tr>
+      <tr><th>× launch odds${bucketInfo ? ` (${esc(bucketInfo.label)}, ${bucketInfo.n} protocols)` : ' (base rate)'}</th><td class="num">${row.launch_odds.toFixed(2)}</td></tr>
+      <tr><th>= expected value</th><td class="num"><b>${fmtMoney(row.expected_value_usd)}</b></td></tr>`;
+    const neighbours = [...D.comps]
+      .map((c) => ({ ...c, d: Math.abs(Math.log(c.tvl_usd) - Math.log(row.tvl_usd)) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 5);
+    $('d-comps').innerHTML = neighbours.length === 0
+      ? `<tr><td>No live-token comparable is on record.</td></tr>`
       : `<tr><th>Live token</th><th class="num">Market cap</th><th class="num">TVL</th><th class="num">Cap / TVL</th></tr>` +
-        comps.map((c) => `<tr><td>${esc(c.name)}</td><td class="num">${fmtMoney(c.mcap_usd)}</td><td class="num">${fmtMoney(c.tvl_usd)}</td><td class="num">${c.tvl_usd > 0 ? (c.mcap_usd / c.tvl_usd).toFixed(3) : '—'}</td></tr>`).join('');
+        neighbours.map((c) => `<tr><td>${esc(c.name)}</td><td class="num">${fmtMoney(c.mcap_usd)}</td><td class="num">${fmtMoney(c.tvl_usd)}</td><td class="num">${c.tvl_usd > 0 ? (c.mcap_usd / c.tvl_usd).toFixed(3) : '—'}</td></tr>`).join('');
     $('d-farm').innerHTML = farmSteps(row).map((s) => {
       const [text, rest] = s.split(' Cost: ');
       return `<li>${esc(text)}<br><span class="cost">Cost: ${esc(rest)}</span></li>`;
@@ -326,13 +313,6 @@ $('chain').addEventListener('change', (e) => { state.chain = e.target.value; ren
 $('mintvl').addEventListener('change', (e) => { state.mintvl = parseInt(e.target.value, 10); renderBoard(); });
 $('tab-pre').addEventListener('click', () => setTab('pre'));
 $('tab-live').addEventListener('click', () => setTab('live'));
-$('gw').addEventListener('input', sandboxChanged);
-$('mf').addEventListener('input', sandboxChanged);
-$('sandbox-reset').addEventListener('click', () => {
-  state.gw = D.model.growth_weight; state.mf = D.model.maturity_floor;
-  $('gw').value = state.gw; $('mf').value = state.mf;
-  sandboxChanged();
-});
 document.querySelector('#board thead').addEventListener('click', (e) => {
   const th = e.target.closest('th');
   if (!th || !th.dataset.sort) return;

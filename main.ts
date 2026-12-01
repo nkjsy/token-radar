@@ -49,7 +49,7 @@ function summary(radar: RadarData, board: BoardRow[], output: string): string {
   const lines = [
     `Token Radar (model ${radar.model_version}): ${board.length} rows from ${radar.as_of} (floor $${radar.floor_usd.toLocaleString('en-US')}).`,
     `Watchlist ${radar.watchlist_size} (all covered) + ${radar.early_size} early rows; ${radar.live_size} live-token protocols in the Live token view.`,
-    `Top row: ${top.name} (${top.category ?? 'no category'}), TVL $${top.tvl_usd.toLocaleString('en-US')}, implied $${top.implied_value_usd.toLocaleString('en-US')}.`,
+    `Top row: ${top.name} (${top.category ?? 'no category'}), TVL $${top.tvl_usd.toLocaleString('en-US')}, implied $${top.implied_value_usd.toLocaleString('en-US')}, expected $${top.model.expected_value_usd.toLocaleString('en-US')}.`,
     `Wrote ${output}/board.json, ${output}/data.js, ${output}/dashboard/, ${output}/screenshots/, ${output}/dossier.json.`,
   ];
   return lines.join('\n');

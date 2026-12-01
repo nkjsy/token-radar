@@ -114,7 +114,7 @@ check('dossier text: whole dashboard source shown (no cut)', !dossierText.includ
 // sandbox with a fake document/window, so the check exercises the shipped code, not a copy.
 const appJs = readFileSync(join(OUT, 'dashboard', 'app.js'), 'utf8');
 const dataJs = readFileSync(join(OUT, 'data.js'), 'utf8');
-const sandbox = { URLSearchParams, window: {}, document: { getElementById: () => ({ addEventListener: () => {}, setAttribute: () => {}, style: {} }), querySelector: () => ({ addEventListener: () => {}, children: [{}, {}, {}, {}, {}, {}], textContent: '' }), querySelectorAll: () => [], addEventListener: () => {}, body: { style: {} } }, location: { hash: '' }, history: { replaceState: () => {} } };
+const sandbox = { URLSearchParams, window: {}, document: { getElementById: () => ({ addEventListener: () => {}, setAttribute: () => {}, style: {} }), querySelector: () => ({ addEventListener: () => {}, children: [{}, {}, {}, {}, {}, {}, {}, {}], textContent: '' }), querySelectorAll: () => [], addEventListener: () => {}, body: { style: {} } }, location: { hash: '' }, history: { replaceState: () => {} } };
 sandbox.window = sandbox;
 const vm = await import('node:vm');
 const ctx = vm.createContext(sandbox);
@@ -129,7 +129,7 @@ try {
     if (!pr) { agreeBad = `${br.slug} missing from data.js`; break; }
     const steps = ctx.farmSteps(pr);
     if (JSON.stringify(steps) !== JSON.stringify(br.farm_steps)) { agreeBad = `${br.slug} farm steps differ between app.js and board.json`; break; }
-    const implied = ctx.impliedFor(pr, ctx.window.RADAR.model.growth_weight, ctx.window.RADAR.model.maturity_floor);
+    const implied = ctx.impliedFor(pr);
     if (implied !== br.implied_value_usd) { agreeBad = `${br.slug} implied ${implied} (page) vs ${br.implied_value_usd} (board)`; break; }
   }
   check('agreement: app.js farm steps and implied values equal board.json', agreeBad === null, agreeBad ?? `${board.rows.length} rows compared`);

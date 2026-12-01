@@ -22,9 +22,10 @@ main{padding:14px 20px 24px}
 .spot-card .r{font-size:11px;color:var(--amber);font-weight:700}
 .spot-card .n{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .spot-card .v{color:var(--accent);font-weight:700}
-.spot-card .c{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spot-card .c{display:block;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
-.board{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--pad)}
+.board{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--pad);min-width:0;overflow-x:auto}
+#board th,#board td{padding:6px 8px}
 .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .controls input,.controls select{padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit}
 .controls input{flex:1;min-width:160px}

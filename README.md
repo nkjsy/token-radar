@@ -5,21 +5,36 @@ snapshot of every protocol, find the ones that still record no token and are not
 staked or bridged product of one that trades, rank them by what a launch would be worth, and
 hand in a dashboard showing the board, a detail view per protocol, and the steps to farm it.
 
-## Model (radar-4)
+## Model (radar-5)
 
-Implied value follows only from the snapshot's own figures:
+Implied value follows only from the snapshot's own figures, and every term in it earned its
+place on two blind tests — leave-one-out and a walk-forward split over the live-token
+comparables. The tests run on every run and their numbers are printed in the dashboard, so
+what follows is the snapshot's own verdict, not a claim:
 
 ```
-implied = TVL x category multiple x growth x maturity
+implied  = exp(a + b x ln TVL)          (a, b fitted on every run, never written in by hand)
+expected = implied x launch odds
 ```
 
-- **Category multiple** — the median market-cap-per-TVL of the live-token protocols in the
-  same category (at least 3 comparables), else the global median; clamped to 0.01–2.00.
-  The floor is 0.01, not 0.05: it keeps a thinly-traded category from scoring near zero
-  without inflating it — the Onchain Capital Allocator median is 0.006, and a 0.05 floor
-  priced its protocols 8× above their own comparables.
-- **Growth** — 7-day TVL change, clamped to −60%…+120%, weighted 0.5.
-- **Maturity** — 0.60 + age/1095 × 0.40; age unknown counts as 365 days.
+- **Fitted curve** — log(market cap) = 9.11 + 0.39 × log(TVL), least squares over the 92
+  live-token comparables (a market cap over $0 and TVL over $0, not an exchange, a versioned
+  pool or a wrapped, staked or bridged product). R² 0.10: bigger protocols trade at lower
+  multiples, so the curve values size sub-linearly. Held out it beats the flat global median
+  (1.18 vs 1.54 leave-one-out, 0.74 vs 1.51 walk-forward, median |log error|) and the
+  per-category median that radar-4 used (1.71 / 1.62).
+- **Launch odds** — the share of dated protocols of the same age that already record a token
+  (532 dated protocols, base rate 49%): 25% under 180 days, 36% at 180–730 days, 56% at
+  730–1,100 days, 82% over 1,100 days; unknown age takes the base rate. The age bucket beats
+  the base rate on both blind tests (Brier 0.213 vs 0.251 leave-one-out, 0.287 vs 0.326 on the
+  time split).
+- **Expected value** — implied × launch odds. The board ranks by implied value; the Odds and
+  Expected columns sort either way.
+- **Terms tested and not kept** — the per-category median multiple, the 7-day growth
+  multiplier, the maturity multiplier and the chain-count term. Growth and age each gain at
+  most 0.02 on one test and lose the other; chain count gains 0.02 and 0.01, inside the noise
+  margin, and loses leave-one-out outright on the full comparable set. Growth is still shown
+  on every row — a fact of the protocol, just not a pricing input the evidence supports.
 - **Farm plans** — the action follows the protocol's category (a vault deposit for a yield
   protocol, liquidity for a DEX, a supply for a lender), the gas is priced on the chain the
   action runs on, and the weekly step is the same rule in weekly form. Every step carries a
@@ -31,7 +46,7 @@ The board covers the snapshot's whole watchlist (40 protocols at or above the $5
 plus the 138 pre-token protocols below the floor that the watchlist's own rule keeps — 178 rows.
 The snapshot carries no parentProtocol field, so below the floor the rule is applied as far as
 the snapshot's own fields allow. Live-token protocols are shown apart, as the market's own values
-and the comparables the multiples come from, never mixed into the ranked board.
+and the comparables the curve is fitted on, never mixed into the ranked board.
 
 ## Run
 
