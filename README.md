@@ -56,6 +56,13 @@ plus the 138 pre-token protocols below the floor that the watchlist's own rule k
 The snapshot carries no parentProtocol field, so below the floor the rule is applied as far as
 the snapshot's own fields allow. Live-token protocols are shown apart, as the market's own values
 and the comparables the curve is fitted on, never mixed into the ranked board.
+Coverage is audited, not asserted: the snapshot holds 758 protocols — 178 ranked, 416 already
+trading, and 164 excluded (42 CEX, 86 wrapped/staked/bridged category, 11 versioned pools, 5 with
+a wrapped word in the name, 0 with an exchange prefix, and 20 rankable protocols above the $50M
+floor that are not on the watchlist). The 20 are named on the dashboard: the snapshot carries no
+parentProtocol field, so the watchlist is the authority for the above-floor rows, and they stay
+off the board even though Sentora Curator ($2.76B TVL) and Polymarket International ($320M) would
+top it.
 
 ## Run
 

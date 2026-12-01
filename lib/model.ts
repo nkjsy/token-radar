@@ -218,6 +218,33 @@ export interface FarmCounts {
   best: { slug: string; name: string; net_usd: number } | null;
 }
 
+/** Where every protocol in the snapshot went: the board, the live-token set, or one exclusion reason. */
+export interface CoverageAudit {
+  /** Protocols in the snapshot. */
+  total: number;
+  /** Rows on the board. */
+  ranked: number;
+  /** Protocols that already record a token. */
+  live_token: number;
+  /** Pre-token protocols the house rule keeps off the board, by first-matching reason. */
+  excluded: {
+    /** Category CEX. */
+    cex: number;
+    /** Category Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking or Restaked BTC. */
+    wrapped_category: number;
+    /** Name ends in a version marker. */
+    versioned: number;
+    /** Name carries wrapped, staked or staking. */
+    wrapped_word: number;
+    /** Name begins with an exchange name. */
+    exchange_prefix: number;
+    /** Rankable, above the floor, but not on the watchlist — named, because the snapshot carries no parentProtocol field to apply the rule any further. */
+    above_floor_not_watchlist: { slug: string; name: string; tvl_usd: number }[];
+  };
+  /** Protocols the buckets above do not account for: 0 when the audit is exhaustive. */
+  unaccounted: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -234,6 +261,7 @@ export interface RadarData {
   validation: ModelValidation;
   comps: CompRow[];
   farm_counts: FarmCounts;
+  coverage: CoverageAudit;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -797,6 +825,66 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   ];
 }
 
+/** Where every protocol in the snapshot went, counted from the snapshot itself: the board, the live-token set, or one exclusion reason, first match. The watchlist is the authority for the above-floor rows — the snapshot carries no parentProtocol field, so a rankable protocol above the floor that is not on the watchlist stays off the board, and is named here rather than silently dropped. */
+export function coverageAudit(snapshot: Snapshot, boardSlugs: Set<string>): CoverageAudit {
+  let live = 0;
+  const excluded: CoverageAudit['excluded'] = {
+    cex: 0,
+    wrapped_category: 0,
+    versioned: 0,
+    wrapped_word: 0,
+    exchange_prefix: 0,
+    above_floor_not_watchlist: [],
+  };
+  for (const p of snapshot.protocols) {
+    if (boardSlugs.has(p.slug)) continue;
+    if (!isPreToken(p)) {
+      live++;
+      continue;
+    }
+    if (p.category === 'CEX') {
+      excluded.cex++;
+      continue;
+    }
+    if (EXCLUDED_CATEGORIES.has(p.category ?? '')) {
+      excluded.wrapped_category++;
+      continue;
+    }
+    if (VERSIONED.test(p.name)) {
+      excluded.versioned++;
+      continue;
+    }
+    if (WRAPPED_WORD.test(p.name)) {
+      excluded.wrapped_word++;
+      continue;
+    }
+    if (EXCHANGE_PREFIXES.some((e) => p.name.startsWith(e))) {
+      excluded.exchange_prefix++;
+      continue;
+    }
+    if (p.tvl_usd >= snapshot.floor_usd) {
+      excluded.above_floor_not_watchlist.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd });
+    }
+  }
+  excluded.above_floor_not_watchlist.sort((a, b) => b.tvl_usd - a.tvl_usd);
+  const accounted =
+    boardSlugs.size +
+    live +
+    excluded.cex +
+    excluded.wrapped_category +
+    excluded.versioned +
+    excluded.wrapped_word +
+    excluded.exchange_prefix +
+    excluded.above_floor_not_watchlist.length;
+  return {
+    total: snapshot.protocols.length,
+    ranked: boardSlugs.size,
+    live_token: live,
+    excluded,
+    unaccounted: snapshot.protocols.length - accounted,
+  };
+}
+
 /** The live-token protocols with a market cap, by market cap, for the dashboard's Live token view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
@@ -847,6 +935,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const compRows: CompRow[] = [...comps]
     .sort((a, b) => a.tvl_usd - b.tvl_usd)
     .map((p) => ({ slug: p.slug, name: p.name, mcap_usd: p.mcap_usd!, tvl_usd: p.tvl_usd }));
+  const coverage = coverageAudit(snapshot, new Set(board.map((r) => r.slug)));
   const farmCounts: FarmCounts = { farm: 0, thin: 0, skip: 0, best: null };
   for (const r of board) {
     if (r.model.farm.verdict === 'FARM') farmCounts.farm++;
@@ -871,6 +960,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     validation: { value_tests: valueTests, odds: oddsValidation, value_comps: comps.length },
     comps: compRows,
     farm_counts: farmCounts,
+    coverage,
     rows: board.map(radarRow),
     live,
   };

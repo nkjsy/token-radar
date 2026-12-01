@@ -234,6 +234,27 @@ function renderModel() {
     `<tr><td colspan="3" class="sub">Median |log error| on ${v.value_comps} live-token comparables; lower is better. Odds: Brier score, base rate ${v.odds.base_loo.toFixed(3)} vs age buckets ${v.odds.bucket_loo.toFixed(3)} leave-one-out, ${v.odds.base_split.toFixed(3)} vs ${v.odds.bucket_split.toFixed(3)} on the time split.</td></tr>`;
 }
 
+// ---------------------------------------------------------------- the coverage audit
+
+function renderCoverage() {
+  const c = D.coverage;
+  const e = c.excluded;
+  $('coverage-table').innerHTML = `
+    <tr><th>Ranked on the board</th><td class="num">${c.ranked}</td></tr>
+    <tr><th>Already trade (live token)</th><td class="num">${c.live_token}</td></tr>
+    <tr><th>Excluded — exchange (CEX)</th><td class="num">${e.cex}</td></tr>
+    <tr><th>Excluded — wrapped, staked or bridged category</th><td class="num">${e.wrapped_category}</td></tr>
+    <tr><th>Excluded — versioned pool</th><td class="num">${e.versioned}</td></tr>
+    <tr><th>Excluded — wrapped word in the name</th><td class="num">${e.wrapped_word}</td></tr>
+    <tr><th>Excluded — exchange name prefix</th><td class="num">${e.exchange_prefix}</td></tr>
+    <tr><th>Excluded — above the $${fmtInt(D.floor_usd)} floor, not on the watchlist</th><td class="num">${e.above_floor_not_watchlist.length}</td></tr>
+    <tr><th>Total in the snapshot</th><td class="num"><b>${c.total}</b></td></tr>`;
+  $('coverage-summary').textContent = `The ${e.above_floor_not_watchlist.length} above the floor, by TVL`;
+  $('coverage-20').innerHTML = `<tr><th>Protocol</th><th class="num">TVL</th></tr>` +
+    e.above_floor_not_watchlist.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${fmtMoney(p.tvl_usd)}</td></tr>`).join('');
+  $('coverage-note').textContent = `The ${e.above_floor_not_watchlist.length} are rankable but not on the watchlist, and the snapshot carries no parentProtocol field to apply the rule any further — so they stay off the board, even though two of them would top it. Every protocol in the snapshot is accounted for: ${c.total} = ${c.ranked} ranked + ${c.live_token} live + ${e.cex + e.wrapped_category + e.versioned + e.wrapped_word + e.exchange_prefix + e.above_floor_not_watchlist.length} excluded.`;
+}
+
 // ---------------------------------------------------------------- the detail view
 
 function openDetail(slug, live) {
@@ -366,5 +387,6 @@ renderHeader();
 fillFilters();
 renderSpotlight();
 renderModel();
+renderCoverage();
 renderBoard();
 applyHash();
