@@ -35,12 +35,21 @@ expected = implied x launch odds
   most 0.02 on one test and lose the other; chain count gains 0.02 and 0.01, inside the noise
   margin, and loses leave-one-out outright on the full comparable set. Growth is still shown
   on every row — a fact of the protocol, just not a pricing input the evidence supports.
-- **Farm plans** — the action follows the protocol's category (a vault deposit for a yield
-  protocol, liquidity for a DEX, a supply for a lender), the gas is priced on the chain the
-  action runs on, and the weekly step is the same rule in weekly form. Every step carries a
-  fact of the row itself — the chain in the setup, the 7-day TVL move in the weekly step, the
-  age in the claim step, the capital and chain in the log step — so two rows' plans differ in
-  more than the action verb.
+- **Farm plans** — seven steps: the action follows the protocol's category (a vault deposit for a yield
+  protocol, liquidity for a DEX, a supply for a lender), then a second, different qualifying action
+  so the wallet shows more than a single deposit, then the weekly step, the hold, the claim and the
+  log. The gas is priced on the chain the action runs on, and the weekly step is the same rule in
+  weekly form. Every step carries a fact of the row itself — the chain in the setup, the 7-day TVL
+  move in the weekly step, the age in the claim step, the capital and chain in the log step — so
+  two rows' plans differ in more than the action verb.
+- **Farm economics** — every row is costed under one stated scenario: the airdrop pool is 10% of the
+  expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
+  so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
+  setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the
+  capital is locked, not spent. FARM clears its costs, THIN does not but is close, SKIP is a farm
+  whose gas alone exceeds its capital or whose net is under −$25. 33 of 178 rows clear their costs;
+  the best farm is MetalX Swap (+$44.11 net, rank 157) — the top of the board is not always the best
+  farm. The 25× is a stated assumption, not a measurement; the verdict changes if it does.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)
 plus the 138 pre-token protocols below the floor that the watchlist's own rule keeps — 178 rows.

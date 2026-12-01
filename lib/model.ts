@@ -105,8 +105,32 @@ export interface BoardRow {
     launch_odds: number;
     expected_value_usd: number;
     age_days: number | null;
+    /** The farm's economics under the stated scenario (see farmEconomics). */
+    farm: FarmEconomics;
   };
   farm_steps: string[];
+}
+
+/** One row's farm economics: what farming it costs, what it might return, and whether it clears. */
+export interface FarmEconomics {
+  /** The position's capital, from the protocol's TVL. */
+  capital_usd: number;
+  /** All gas over the hold, in dollars. */
+  gas_usd: number;
+  /** The farm's time budget, in hours. */
+  time_hours: number;
+  /** Gas plus time at $10 an hour: the farm's net cost. */
+  net_cost_usd: number;
+  /** The expected gain: 10% of the expected value, times the farmer's share of it. */
+  expected_gain_usd: number;
+  /** Expected gain minus net cost. */
+  net_usd: number;
+  /** Expected gain per $1 of net cost. */
+  value_per_dollar: number;
+  /** Expected gain per hour of farm time. */
+  value_per_hour: number;
+  /** FARM, THIN or SKIP. */
+  verdict: 'FARM' | 'THIN' | 'SKIP';
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -124,6 +148,7 @@ export interface RadarRow {
   implied_value_usd: number;
   launch_odds: number;
   expected_value_usd: number;
+  farm: FarmEconomics;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -185,6 +210,14 @@ export interface CompRow {
   tvl_usd: number;
 }
 
+/** The farm verdicts across the board, and the best farm by net. */
+export interface FarmCounts {
+  farm: number;
+  thin: number;
+  skip: number;
+  best: { slug: string; name: string; net_usd: number } | null;
+}
+
 /** Everything the dashboard needs: the board, the live set, and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -200,6 +233,7 @@ export interface RadarData {
   odds: OddsTable;
   validation: ModelValidation;
   comps: CompRow[];
+  farm_counts: FarmCounts;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -513,7 +547,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const odds = oddsTable(snapshot);
   const scored = [...chosen.values()].map((p) => {
     const { implied, odds: o, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
-    return { p, implied, odds: o, expected, age };
+    return { p, implied, odds: o, expected, age, farm: farmEconomics(p, age, expected) };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -535,6 +569,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       launch_odds: s.odds,
       expected_value_usd: s.expected,
       age_days: s.age,
+      farm: s.farm,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -550,7 +585,69 @@ export function stepText(step: FarmStep): string {
   return s;
 }
 
-/** The first chain a protocol names, or a neutral phrase. */
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** The gas a position costs, in dollars, from the chain the farm action runs on: the same rule gasFor states in words, as numbers the verdict can add up. */
+function gasNumbers(p: SnapshotProtocol): { setup: number; weekly: number } {
+  const chain = (p.chains[0] ?? '').toLowerCase();
+  if (chain.includes('ethereum')) return { setup: 16, weekly: 3 };
+  if (CHEAP_CHAINS.some((l) => chain.includes(l))) return { setup: 1, weekly: 0.75 };
+  return { setup: 3, weekly: 2 };
+}
+
+/** The second, different qualifying action, by category: the wallet shows more than a single deposit. */
+function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply a second asset to ${name} or open a small borrow against the first supply.`;
+  if (c.includes('yield')) return `Deposit a small amount into a second ${name} vault on ${chain}.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return `Swap a small amount in a second pool of ${name} or add liquidity on another chain it runs on.`;
+  if (c.includes('bridge')) return `Bridge a small amount back, or to a second chain, through ${name}.`;
+  if (c.includes('staking') || c.includes('restak')) return `Restake the rewards, or stake a second asset, through ${name}.`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return `Open a second small hedge in the opposite direction on ${name}.`;
+  if (c.includes('prediction')) return `Place a second market position on a different outcome on ${name}.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit a small amount into a second ${name} vault on ${chain}.`;
+  if (c.includes('stable')) return `Mint or redeem the stable asset a second time through ${name}.`;
+  if (c.includes('rwa')) return `Mint a second yield asset, or top up the first mint, on ${name}.`;
+  if (c.includes('insurance')) return `Buy a second, smaller cover from ${name} on ${chain}.`;
+  if (c.includes('anchor') || c.includes('farm')) return `Deposit into a second farm pool of ${name} on ${chain}.`;
+  return `Do a second, different action in ${name} on ${chain}, such as a swap, a vote or a deposit.`;
+}
+
+/**
+ * One row's farm economics, under one stated scenario: the airdrop pool is 10% of the expected
+ * value, and an active farmer's points are worth 25x a passive deposit of the same size, so the
+ * farmer's share of the pool is 25 x capital / TVL. The 25x is a stated assumption, not a
+ * measurement — the verdict changes if it does. The cost is the gas over the hold (three setup
+ * transactions, one a week, one to exit) plus the time at $10 an hour; the capital is locked,
+ * not spent, so it is not in the cost. FARM clears its costs; THIN does not but is close; SKIP
+ * is a farm whose gas alone exceeds its capital, or whose net is under -$25.
+ */
+export function farmEconomics(p: SnapshotProtocol, age: number | null, expected: number): FarmEconomics {
+  const capital = capitalFor(p);
+  const hold = holdDaysFor(age);
+  const weeks = Math.max(1, Math.round(hold / 7));
+  const gas = gasNumbers(p);
+  const gasTotal = 3 * gas.setup + (weeks + 1) * gas.weekly;
+  const timeHours = (45 + 10 * weeks) / 60;
+  const timeCost = timeHours * 10;
+  const netCost = gasTotal + timeCost;
+  const share = p.tvl_usd > 0 ? (25 * capital) / p.tvl_usd : 0;
+  const expectedGain = 0.1 * expected * share;
+  const net = expectedGain - netCost;
+  const verdict: FarmEconomics['verdict'] = gasTotal > capital || net < -25 ? 'SKIP' : net <= 0 ? 'THIN' : 'FARM';
+  return {
+    capital_usd: capital,
+    gas_usd: round2(gasTotal),
+    time_hours: round2(timeHours),
+    net_cost_usd: round2(netCost),
+    expected_gain_usd: round2(expectedGain),
+    net_usd: round2(net),
+    value_per_dollar: round2(netCost > 0 ? expectedGain / netCost : 0),
+    value_per_hour: round2(timeHours > 0 ? expectedGain / timeHours : 0),
+    verdict,
+  };
+}
 function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
@@ -646,11 +743,12 @@ function growthNote(p: SnapshotProtocol): string {
 }
 
 /**
- * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived from
+ * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived from
  * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
  * Every step carries a fact of the row itself — the chain in the setup, the 7-day TVL move in the
  * weekly step, the age in the claim step, the capital and chain in the log step — so two rows'
- * plans differ in more than the action verb.
+ * plans differ in more than the action verb. The second step is a different qualifying action
+ * from the first, so the wallet shows more than a single deposit.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -658,17 +756,23 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const hold = holdDaysFor(age);
   const gas = gasFor(p);
   const action = actionFor(p, capital, chain);
+  const second = secondActionFor(p, capital, chain);
   const agePart = age === null ? 'has no listing date on record' : `has run ${ageText(age)} with no token on record`;
   return [
     {
       text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
+      cost: gas.setup,
       time: '5 minutes',
     },
     {
       text: action,
       cost: `$${capital} of capital and ${gas.setup}`,
       time: '15 minutes to set up',
+    },
+    {
+      text: `${second.replace(/\.$/, '')} so the wallet shows more than a single deposit.`,
+      cost: gas.setup,
+      time: '10 minutes',
     },
     {
       text: `${weeklyFor(p)} ${growthNote(p)}`,
@@ -726,6 +830,7 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     launch_odds: row.model.launch_odds,
     expected_value_usd: row.model.expected_value_usd,
+    farm: row.model.farm,
   };
 }
 
@@ -742,6 +847,15 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const compRows: CompRow[] = [...comps]
     .sort((a, b) => a.tvl_usd - b.tvl_usd)
     .map((p) => ({ slug: p.slug, name: p.name, mcap_usd: p.mcap_usd!, tvl_usd: p.tvl_usd }));
+  const farmCounts: FarmCounts = { farm: 0, thin: 0, skip: 0, best: null };
+  for (const r of board) {
+    if (r.model.farm.verdict === 'FARM') farmCounts.farm++;
+    else if (r.model.farm.verdict === 'THIN') farmCounts.thin++;
+    else farmCounts.skip++;
+    if (farmCounts.best === null || r.model.farm.net_usd > farmCounts.best.net_usd) {
+      farmCounts.best = { slug: r.slug, name: r.name, net_usd: r.model.farm.net_usd };
+    }
+  }
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -756,6 +870,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     odds,
     validation: { value_tests: valueTests, odds: oddsValidation, value_comps: comps.length },
     comps: compRows,
+    farm_counts: farmCounts,
     rows: board.map(radarRow),
     live,
   };

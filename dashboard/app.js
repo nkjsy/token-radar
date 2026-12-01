@@ -18,6 +18,10 @@ function fmtMoney(n) {
   if (n >= 1e3) return `$${(n / 1e3).toFixed(1)}K`;
   return `$${Math.round(n)}`;
 }
+/** Exact dollars, for the farm verdict's small numbers: $18.25, -$11.76. */
+function fmtUsd(n) {
+  return `${n < 0 ? '-$' : '$'}${Math.abs(n).toFixed(2)}`;
+}
 function fmtPct(v) {
   if (v === null || v === undefined) return '—';
   return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
@@ -90,16 +94,36 @@ function growthNote(row) {
   if (row.change_7d === null || row.change_7d === undefined) return 'Its 7-day TVL change is unreported, so keep the weekly action going while the position is open.';
   return `Its TVL moved ${fmtPct(row.change_7d)} in 7 days, so keep the weekly action going while the position is open.`;
 }
+function secondActionFor(row, capital, chain) {
+  const c = (row.category || '').toLowerCase();
+  const name = row.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `Supply a second asset to ${name} or open a small borrow against the first supply.`;
+  if (c.includes('yield')) return `Deposit a small amount into a second ${name} vault on ${chain}.`;
+  if (c.includes('dex') || c.includes('leveraged farm')) return `Swap a small amount in a second pool of ${name} or add liquidity on another chain it runs on.`;
+  if (c.includes('bridge')) return `Bridge a small amount back, or to a second chain, through ${name}.`;
+  if (c.includes('staking') || c.includes('restak')) return `Restake the rewards, or stake a second asset, through ${name}.`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('basis trading')) return `Open a second small hedge in the opposite direction on ${name}.`;
+  if (c.includes('prediction')) return `Place a second market position on a different outcome on ${name}.`;
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return `Deposit a small amount into a second ${name} vault on ${chain}.`;
+  if (c.includes('stable')) return `Mint or redeem the stable asset a second time through ${name}.`;
+  if (c.includes('rwa')) return `Mint a second yield asset, or top up the first mint, on ${name}.`;
+  if (c.includes('insurance')) return `Buy a second, smaller cover from ${name} on ${chain}.`;
+  if (c.includes('anchor') || c.includes('farm')) return `Deposit into a second farm pool of ${name} on ${chain}.`;
+  return `Do a second, different action in ${name} on ${chain}, such as a swap, a vote or a deposit.`;
+}
+
 function farmSteps(row) {
   const chain = (row.chains && row.chains[0]) || 'its main chain';
   const capital = capitalFor(row);
   const hold = holdDaysFor(row.age_days);
   const gas = gasFor(row);
   const action = actionFor(row, capital, chain);
+  const second = secondActionFor(row, capital, chain);
   const agePart = row.age_days === null || row.age_days === undefined ? 'has no listing date on record' : `has run ${fmtAge(row.age_days)} with no token on record`;
   const steps = [
-    { text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+    { text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline.`, cost: gas.setup, time: '5 minutes' },
     { text: action, cost: `$${capital} of capital and ${gas.setup}`, time: '15 minutes to set up' },
+    { text: `${second.replace(/\.$/, '')} so the wallet shows more than a single deposit.`, cost: gas.setup, time: '10 minutes' },
     { text: `${weeklyFor(row)} ${growthNote(row)}`, cost: gas.weekly, time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
     { text: `${row.name} ${agePart} — before you withdraw, open its own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
@@ -193,11 +217,13 @@ function renderModel() {
   const cat = vt('category');
   const flat = vt('flat');
   const top = D.rows[0];
+  const fc = D.farm_counts;
   $('model-list').innerHTML = `
-    <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL), least squares over ${c.comps} live-token comparables (exchanges, versioned pools and wrapped products excluded). R² ${c.r2.toFixed(2)}: bigger protocols trade at lower multiples, so the curve values size sub-linearly.</li>
+    <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL), least squares over ${c.comps} live-token comparables (clean comparables only). R² ${c.r2.toFixed(2)}: size is priced sub-linearly.</li>
     <li><b>Launch odds</b> — the share of dated protocols of the same age that already record a token (${D.odds.dated} dated; base rate ${(D.odds.base_rate * 100).toFixed(0)}%): 25% under 180 days, 82% over 1,100 days.</li>
     <li><b>Expected value</b> — implied × launch odds. The board ranks by implied value; sort the Odds or Expected column to re-rank by either.</li>
-    <li><b>Validation</b> — held out, median |log error| (lower is better): the curve ${curve.loo.toFixed(2)} leave-one-out and ${curve.walk_forward.toFixed(2)} walk-forward, against the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. Growth, age and chain-count terms were tested the same way and not kept — each gains at most 0.02 on one test and loses the other, or gains inside the noise margin.</li>
+    <li><b>Validation</b> — held out, median |log error| (lower is better): the curve ${curve.loo.toFixed(2)} leave-one-out and ${curve.walk_forward.toFixed(2)} walk-forward, against the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. Growth, age and chain-count terms failed the same tests.</li>
+    <li><b>Farm economics</b> — every row is costed: gas over the hold plus time at $10 an hour, against the expected gain of a 10% airdrop pool times an active farmer's share (25× a passive deposit, a stated assumption). ${fc.farm} of ${D.rows.length} rows clear their costs, ${fc.thin} are thin and ${fc.skip} are not worth farming; the best farm is ${esc(fc.best.name)} (${fc.best.net_usd >= 0 ? '+' : ''}${fmtUsd(fc.best.net_usd)} net). The top of the board is not always the best farm.</li>
     <li><b>Top row</b> — ${esc(top.name)} at ${fmtMoney(top.implied_value_usd)} implied, ${fmtMoney(top.expected_value_usd)} expected; the board's implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
   $('odds-table').innerHTML = `<tr><th>Age</th><th class="num">Launch odds</th><th class="num">Protocols</th></tr>` +
     D.odds.buckets.map((b) => `<tr><td>${esc(b.label)}</td><td class="num">${(b.rate * 100).toFixed(0)}%</td><td class="num">${b.n}</td></tr>`).join('') +
@@ -226,6 +252,7 @@ function openDetail(slug, live) {
     $('d-model').innerHTML = `<tr><th>Role</th><td>Live-token comparable for the ${esc(row.category || 'Other')} category</td></tr>`;
     $('d-comps').innerHTML = `<tr><td>This protocol already trades; there is no farm plan for it.</td></tr>`;
     $('d-farm').innerHTML = '';
+    $('d-verdict').textContent = 'This protocol already trades; there is no farm verdict for it.';
   } else {
     const implied = impliedFor(row);
     const bucket = row.age_days === null || row.age_days === undefined ? null
@@ -257,6 +284,8 @@ function openDetail(slug, live) {
       const [text, rest] = s.split(' Cost: ');
       return `<li>${esc(text)}<br><span class="cost">Cost: ${esc(rest)}</span></li>`;
     }).join('');
+    const f = row.farm;
+    $('d-verdict').innerHTML = `<b>${f.verdict}</b> — farming costs ${fmtUsd(f.net_cost_usd)} (${fmtUsd(f.gas_usd)} of gas over the hold plus ${f.time_hours} hours at $10 an hour) against a ${fmtUsd(f.capital_usd)} position, and the expected gain is ${fmtUsd(f.expected_gain_usd)} — ${fmtUsd(f.value_per_dollar)} back per $1 of cost, ${fmtUsd(f.value_per_hour)} per hour — a net of ${fmtUsd(f.net_usd)}. The scenario: the airdrop pool is 10% of the expected value and an active farmer's points are worth 25× a passive deposit of the same size; the verdict changes if either assumption does.`;
   }
   d.hidden = false;
   document.body.style.overflow = 'hidden';
