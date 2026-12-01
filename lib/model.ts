@@ -107,6 +107,8 @@ export interface BoardRow {
     age_days: number | null;
     /** The farm's economics under the stated scenario (see farmEconomics). */
     farm: FarmEconomics;
+    /** The implied value's uncertainty (see bootstrapRanges and conformalInterval). */
+    uncertainty: RowUncertainty;
   };
   farm_steps: string[];
 }
@@ -149,6 +151,7 @@ export interface RadarRow {
   launch_odds: number;
   expected_value_usd: number;
   farm: FarmEconomics;
+  uncertainty: RowUncertainty;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -200,6 +203,16 @@ export interface ModelValidation {
   odds: { base_loo: number; bucket_loo: number; base_split: number; bucket_split: number };
   /** How many comparables the value tests ran on. */
   value_comps: number;
+  /** The uncertainty calibration: the conformal 80% interval from leave-one-out residuals, and how many bootstrap refits the per-row ranges come from. */
+  conformal: { q_log: number; coverage: number; n: number; bootstrap_fits: number };
+}
+
+/** One row's implied-value uncertainty: the bootstrap p10–p90 over refits of the curve, and the conformal 80% interval from leave-one-out residuals. */
+export interface RowUncertainty {
+  bootstrap_p10_usd: number;
+  bootstrap_p90_usd: number;
+  conformal_lo_usd: number;
+  conformal_hi_usd: number;
 }
 
 /** One comparable the curve was fitted on, for the detail view's nearest neighbours. */
@@ -416,7 +429,71 @@ export function oddsBucket(age: number | null): number | null {
   return ODDS_EDGES.length;
 }
 
-/** The launch odds: each age bucket's token rate over the snapshot's dated protocols (not exchanges, not versioned pools), plus the base rate. Fitted on every run, never written in by hand. */
+/** A small seeded PRNG (mulberry32): the bootstrap below must give the same numbers on every run. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** One bootstrap refit of the curve: the comparables resampled with replacement, the curve refitted. */
+const BOOTSTRAP_FITS = 200;
+const BOOTSTRAP_SEED = 0x52414452; // "RADAR"
+
+/**
+ * The curve refitted 200 times on resampled comparables, with a fixed seed — the same 200 fits on
+ * every run, so the ranges below are deterministic. A row's bootstrap p10–p90 is the 10th and 90th
+ * percentile of its implied value across these 200 fits: it measures how much the curve itself
+ * moves, not how far any one protocol sits from it.
+ */
+export function bootstrapFits(comps: SnapshotProtocol[]): { a: number; b: number }[] {
+  const rand = mulberry32(BOOTSTRAP_SEED);
+  const fits: { a: number; b: number }[] = [];
+  for (let i = 0; i < BOOTSTRAP_FITS; i++) {
+    const sample: SnapshotProtocol[] = [];
+    for (let j = 0; j < comps.length; j++) sample.push(comps[Math.floor(rand() * comps.length)]!);
+    const rows = sample.map((p) => ({ x: [1, Math.log(p.tvl_usd)], y: Math.log(p.mcap_usd!) }));
+    const beta = olsFit(rows);
+    if (beta !== null) fits.push({ a: beta[0]!, b: beta[1]! });
+  }
+  return fits;
+}
+
+/** A row's bootstrap p10–p90 implied value across the refitted curves. */
+export function bootstrapRange(tvlUsd: number, fits: { a: number; b: number }[]): { p10: number; p90: number } {
+  const vals = fits.map((f) => Math.exp(f.a + f.b * Math.log(tvlUsd))).sort((a, b) => a - b);
+  const at = (q: number): number => vals[Math.floor(q * (vals.length - 1))]!;
+  return { p10: at(0.1), p90: at(0.9) };
+}
+
+/**
+ * The conformal 80% interval from leave-one-out residuals: each comparable is predicted by a curve
+ * fitted without it, the absolute log residuals are collected, and q is the 80th percentile with
+ * the finite-sample correction ceil((n+1) x 0.8). A row's interval is its implied value times
+ * exp(+/-q). Coverage is the share of the comparables whose true market cap falls inside their own
+ * leave-one-out interval — by construction near 80%, and reported rather than assumed.
+ */
+export function conformalInterval(comps: SnapshotProtocol[]): { q_log: number; coverage: number; n: number } {
+  const absRes: number[] = [];
+  for (let i = 0; i < comps.length; i++) {
+    const rest = comps.filter((_, j) => j !== i);
+    const rows = rest.map((p) => ({ x: [1, Math.log(p.tvl_usd)], y: Math.log(p.mcap_usd!) }));
+    const beta = olsFit(rows);
+    if (beta === null) continue;
+    const p = comps[i]!;
+    absRes.push(Math.abs(Math.log(p.mcap_usd!) - (beta[0]! + beta[1]! * Math.log(p.tvl_usd))));
+  }
+  const sorted = [...absRes].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.ceil((sorted.length + 1) * 0.8) - 1);
+  const q = sorted[idx]!;
+  const covered = absRes.filter((r) => r <= q).length;
+  return { q_log: round4(q), coverage: round4(absRes.length > 0 ? covered / absRes.length : 0), n: absRes.length };
+}
 export function oddsTable(snapshot: Snapshot): OddsTable {
   const dated = snapshot.protocols.filter((p) => p.listed_at !== null && p.category !== 'CEX' && !VERSIONED.test(p.name));
   const hasToken = (p: SnapshotProtocol): boolean => p.mcap_usd !== null || p.gecko_id !== null || p.symbol !== null;
@@ -571,11 +648,21 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const early = snapshot.protocols.filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd);
   for (const p of early) chosen.set(p.slug, p);
 
-  const curve = fitCurve(cleanComps(snapshot));
+  const comps = cleanComps(snapshot);
+  const curve = fitCurve(comps);
   const odds = oddsTable(snapshot);
+  const boot = bootstrapFits(comps);
+  const conf = conformalInterval(comps);
   const scored = [...chosen.values()].map((p) => {
     const { implied, odds: o, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
-    return { p, implied, odds: o, expected, age, farm: farmEconomics(p, age, expected) };
+    const range = bootstrapRange(p.tvl_usd, boot);
+    const uncertainty: RowUncertainty = {
+      bootstrap_p10_usd: Math.round(range.p10),
+      bootstrap_p90_usd: Math.round(range.p90),
+      conformal_lo_usd: Math.round(implied * Math.exp(-conf.q_log)),
+      conformal_hi_usd: Math.round(implied * Math.exp(conf.q_log)),
+    };
+    return { p, implied, odds: o, expected, age, farm: farmEconomics(p, age, expected), uncertainty };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -598,6 +685,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       expected_value_usd: s.expected,
       age_days: s.age,
       farm: s.farm,
+      uncertainty: s.uncertainty,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -919,6 +1007,7 @@ export function radarRow(row: BoardRow): RadarRow {
     launch_odds: row.model.launch_odds,
     expected_value_usd: row.model.expected_value_usd,
     farm: row.model.farm,
+    uncertainty: row.model.uncertainty,
   };
 }
 
@@ -931,6 +1020,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const odds = oddsTable(snapshot);
   const valueTests = validateValue(snapshot, comps);
   const oddsValidation = validateOdds(snapshot);
+  const conf = conformalInterval(comps);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const compRows: CompRow[] = [...comps]
     .sort((a, b) => a.tvl_usd - b.tvl_usd)
@@ -957,7 +1047,12 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     live_size: live.length,
     curve,
     odds,
-    validation: { value_tests: valueTests, odds: oddsValidation, value_comps: comps.length },
+    validation: {
+      value_tests: valueTests,
+      odds: oddsValidation,
+      value_comps: comps.length,
+      conformal: { q_log: conf.q_log, coverage: conf.coverage, n: conf.n, bootstrap_fits: BOOTSTRAP_FITS },
+    },
     comps: compRows,
     farm_counts: farmCounts,
     coverage,

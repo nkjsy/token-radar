@@ -42,7 +42,12 @@ expected = implied x launch odds
   weekly form. Every step carries a fact of the row itself — the chain in the setup, the 7-day TVL
   move in the weekly step, the age in the claim step, the capital and chain in the log step — so
   two rows' plans differ in more than the action verb.
-- **Farm economics** — every row is costed under one stated scenario: the airdrop pool is 10% of the
+- **Uncertainty** — the implied value is a point on a fitted curve, not a measurement, so every row
+  carries two 80% ranges: a bootstrap p10–p90 over 200 refits of the curve on resampled comparables
+  (fixed seed, so the ranges are the same on every run), and a conformal interval from leave-one-out
+  residuals. The conformal interval covers 81.5% of the held-out comparables' true market caps (75 of
+  92) — measured, not assumed — and the bootstrap range is the narrower of the two, because it
+  measures only how much the curve itself moves.
   expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
   so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
   setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the

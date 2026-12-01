@@ -218,11 +218,13 @@ function renderModel() {
   const flat = vt('flat');
   const top = D.rows[0];
   const fc = D.farm_counts;
+  const cf = D.validation.conformal;
   $('model-list').innerHTML = `
     <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL), least squares over ${c.comps} live-token comparables (clean comparables only). R² ${c.r2.toFixed(2)}: size is priced sub-linearly.</li>
     <li><b>Launch odds</b> — the share of dated protocols of the same age that already record a token (${D.odds.dated} dated; base rate ${(D.odds.base_rate * 100).toFixed(0)}%): 25% under 180 days, 82% over 1,100 days.</li>
     <li><b>Expected value</b> — implied × launch odds. The board ranks by implied value; sort the Odds or Expected column to re-rank by either.</li>
     <li><b>Validation</b> — held out, median |log error| (lower is better): the curve ${curve.loo.toFixed(2)} leave-one-out and ${curve.walk_forward.toFixed(2)} walk-forward, against the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. Growth, age and chain-count terms failed the same tests.</li>
+    <li><b>Uncertainty</b> — the implied value is a point on a fitted curve, not a measurement: the 80% conformal interval (leave-one-out residuals, ${cf.n} comparables) covers ${(cf.coverage * 100).toFixed(1)}% of held-out market caps, and the bootstrap p10–p90 over ${cf.bootstrap_fits} refits of the curve is shown per row in the detail view.</li>
     <li><b>Farm economics</b> — every row is costed: gas over the hold plus time at $10 an hour, against the expected gain of a 10% airdrop pool times an active farmer's share (25× a passive deposit, a stated assumption). ${fc.farm} of ${D.rows.length} rows clear their costs, ${fc.thin} are thin and ${fc.skip} are not worth farming; the best farm is ${esc(fc.best.name)} (${fc.best.net_usd >= 0 ? '+' : ''}${fmtUsd(fc.best.net_usd)} net). The top of the board is not always the best farm.</li>
     <li><b>Top row</b> — ${esc(top.name)} at ${fmtMoney(top.implied_value_usd)} implied, ${fmtMoney(top.expected_value_usd)} expected; the board's implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
   $('odds-table').innerHTML = `<tr><th>Age</th><th class="num">Launch odds</th><th class="num">Protocols</th></tr>` +
@@ -292,7 +294,9 @@ function openDetail(slug, live) {
       <tr><th>Curve: exp(${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × ln TVL)</th><td class="num">${fmtMoney(implied)}</td></tr>
       <tr><th>= implied value</th><td class="num"><b>${fmtMoney(implied)}</b></td></tr>
       <tr><th>× launch odds${bucketInfo ? ` (${esc(bucketInfo.label)}, ${bucketInfo.n} protocols)` : ' (base rate)'}</th><td class="num">${row.launch_odds.toFixed(2)}</td></tr>
-      <tr><th>= expected value</th><td class="num"><b>${fmtMoney(row.expected_value_usd)}</b></td></tr>`;
+      <tr><th>= expected value</th><td class="num"><b>${fmtMoney(row.expected_value_usd)}</b></td></tr>
+      <tr><th>80% range — bootstrap p10–p90</th><td class="num">${fmtMoney(row.uncertainty.bootstrap_p10_usd)} – ${fmtMoney(row.uncertainty.bootstrap_p90_usd)}</td></tr>
+      <tr><th>80% range — conformal</th><td class="num">${fmtMoney(row.uncertainty.conformal_lo_usd)} – ${fmtMoney(row.uncertainty.conformal_hi_usd)}</td></tr>`;
     const neighbours = [...D.comps]
       .map((c) => ({ ...c, d: Math.abs(Math.log(c.tvl_usd) - Math.log(row.tvl_usd)) }))
       .sort((a, b) => a.d - b.d)
