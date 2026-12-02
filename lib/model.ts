@@ -313,6 +313,54 @@ export interface FarmCounts {
   best: { slug: string; name: string; net_usd: number } | null;
 }
 
+/** One budget's best farm portfolio: the set of farms that maximises total expected net for a
+ * capital budget, by exact dynamic programming over the board's farm economics under the same
+ * 25× scenario. A farm with a non-positive net can never belong to it, so the portfolio is
+ * drawn from the rows that clear their costs; the answer is the optimum, not a greedy pick. */
+export interface FarmPortfolio {
+  budget_usd: number;
+  farms: number;
+  capital_usd: number;
+  expected_net_usd: number;
+  expected_gain_usd: number;
+  picks: { slug: string; name: string; capital_usd: number; net_usd: number }[];
+}
+
+/** The best farm portfolio for a capital budget: exact dynamic programming, capital in $50
+ * units (every farm's capital is $50, $100, $150 or $250). Deterministic — the board order
+ * fixes the iteration, and a strict improvement keeps the first best set found. */
+export function bestPortfolio(board: BoardRow[], budgetUsd: number): FarmPortfolio {
+  const unit = 50;
+  const U = Math.floor(budgetUsd / unit);
+  const dp: { net: number; picks: number[] }[] = Array.from({ length: U + 1 }, () => ({ net: -Infinity, picks: [] }));
+  dp[0] = { net: 0, picks: [] };
+  board.forEach((row, idx) => {
+    const u = Math.round(row.model.farm.capital_usd / unit);
+    if (u <= 0 || u > U) return;
+    for (let b = U; b >= u; b--) {
+      const prev = dp[b - u]!;
+      if (prev.net + row.model.farm.net_usd > dp[b]!.net) {
+        dp[b] = { net: prev.net + row.model.farm.net_usd, picks: [...prev.picks, idx] };
+      }
+    }
+  });
+  let best = dp[0]!;
+  for (let b = 1; b <= U; b++) if (dp[b]!.net > best.net) best = dp[b]!;
+  const picks = best.picks.map((i) => {
+    const r = board[i]!;
+    return { slug: r.slug, name: r.name, capital_usd: r.model.farm.capital_usd, net_usd: r.model.farm.net_usd };
+  });
+  const gain = best.picks.reduce((s, i) => s + board[i]!.model.farm.expected_gain_usd, 0);
+  return {
+    budget_usd: budgetUsd,
+    farms: picks.length,
+    capital_usd: picks.reduce((s, p) => s + p.capital_usd, 0),
+    expected_net_usd: Math.round(best.net * 100) / 100,
+    expected_gain_usd: Math.round(gain * 100) / 100,
+    picks,
+  };
+}
+
 /** Where every protocol in the snapshot went: the board, the live-token set, or one exclusion reason. */
 export interface CoverageAudit {
   /** Protocols in the snapshot. */
@@ -358,6 +406,8 @@ export interface RadarData {
   farm_counts: FarmCounts;
   /** The verdict counts at each farmer-points multiplier (see farmSensitivity): how load-bearing the 25× assumption is. */
   farm_sensitivity: { mult: number; farm: number; thin: number; skip: number }[];
+  /** The best farm portfolio for a $500, $1,000 and $2,000 capital budget (see bestPortfolio). */
+  farm_portfolios: FarmPortfolio[];
   coverage: CoverageAudit;
   rows: RadarRow[];
   live: LiveRow[];
@@ -1299,6 +1349,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     }
   }
   const sensitivity = farmSensitivity(board, snapshot);
+  const portfolios = [500, 1000, 2000].map((b) => bestPortfolio(board, b));
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -1320,6 +1371,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     comps: compRows,
     farm_counts: farmCounts,
     farm_sensitivity: sensitivity,
+    farm_portfolios: portfolios,
     coverage,
     rows: board.map(radarRow),
     live,

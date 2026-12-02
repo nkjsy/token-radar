@@ -82,7 +82,11 @@ expected = implied x launch odds
   | 100×          |  114 |   11 |   53 |
 
   At 5× nothing clears its costs; at 100× most rows do. The farm ranking barely moves — only
-  the verdict counts do.
+  the verdict counts do. The same economics answer the portfolio question: for a capital
+  budget, the exact set of farms that maximises total expected net (dynamic programming over
+  the board's farm economics, same 25× scenario) — $500 → 10 farms, $298.96 net; $1,000 → 20
+  farms, $420.20 net; $2,000 → all 36 farms that clear their costs, $510.47 net. The table is
+  computed on every run and printed in the dashboard.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)
 plus the 138 pre-token protocols below the floor that the watchlist's own rule keeps — 178 rows.
