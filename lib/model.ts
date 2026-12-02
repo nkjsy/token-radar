@@ -1,4 +1,4 @@
-// The token radar's model, radar-6: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-7: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the floor that the watchlist's own rule would keep: no token on record,
@@ -84,7 +84,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -265,7 +265,7 @@ export interface RowUncertainty {
   bootstrap_p90_usd: number;
   conformal_lo_usd: number;
   conformal_hi_usd: number;
-  /** The row's rank p10–p90 across the same 200 bootstrap refits: how far the row's rank moves when the curve is refitted on resampled comparables. */
+  /** The row's rank p10–p90 across the same 1000 bootstrap refits: how far the row's rank moves when the curve is refitted on resampled comparables. */
   rank_p10: number;
   rank_p90: number;
 }
@@ -576,13 +576,13 @@ function mulberry32(seed: number): () => number {
 }
 
 /** One bootstrap refit of the curve: the comparables resampled with replacement, the curve refitted. */
-const BOOTSTRAP_FITS = 200;
+const BOOTSTRAP_FITS = 1000;
 const BOOTSTRAP_SEED = 0x52414452; // "RADAR"
 
 /**
- * The curve refitted 200 times on resampled comparables, with a fixed seed — the same 200 fits on
+ * The curve refitted 1000 times on resampled comparables, with a fixed seed — the same 1000 fits on
  * every run, so the ranges below are deterministic. A row's bootstrap p10–p90 is the 10th and 90th
- * percentile of its implied value across these 200 fits: it measures how much the curve itself
+ * percentile of its implied value across these 1000 fits: it measures how much the curve itself
  * moves, not how far any one protocol sits from it.
  */
 export function bootstrapFits(comps: SnapshotProtocol[]): { a: number; b: number; c: number }[] {
@@ -737,7 +737,7 @@ export function launchOdds(
   return { odds: clamp(blended, model.odds_floor, model.odds_cap), table, logistic: log };
 }
 
-/** The value one protocol gets under radar-6: the curve's implied value, its launch odds, and the expected value. */
+/** The value one protocol gets under radar-7: the curve's implied value, its launch odds, and the expected value. */
 export function valueFor(
   protocol: SnapshotProtocol,
   asOf: string,

@@ -5,7 +5,7 @@ snapshot of every protocol, find the ones that still record no token and are not
 staked or bridged product of one that trades, rank them by what a launch would be worth, and
 hand in a dashboard showing the board, a detail view per protocol, and the steps to farm it.
 
-## Model (radar-6)
+## Model (radar-7)
 
 Implied value follows only from the snapshot's own figures, and every term in it earned its
 place on two blind tests — leave-one-out and a walk-forward split over the live-token
@@ -57,11 +57,11 @@ expected = implied x launch odds
   move in the weekly step, the age in the claim step, the capital and chain in the log step — so
   two rows' plans differ in more than the action verb.
 - **Uncertainty** — the implied value is a point on a fitted curve, not a measurement, so every row
-  carries two 80% ranges: a bootstrap p10–p90 over 200 refits of the curve on resampled comparables
+  carries two 80% ranges: a bootstrap p10–p90 over 1000 refits of the curve on resampled comparables
   (fixed seed, so the ranges are the same on every run), and a conformal interval from leave-one-out
   residuals. The conformal interval covers 81.5% of the held-out comparables' true market caps (75 of
   92) — measured, not assumed — and the bootstrap range is the narrower of the two, because it
-  measures only how much the curve itself moves. The same 200 refits give every row a rank
+  measures only how much the curve itself moves. The same 1000 refits give every row a rank
   p10–p90 — how far its rank moves when the curve is refitted (Steakhouse Financial #1–#9,
   Veda #2–#19): the ranking is directional, and the range says by how much.
   expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
