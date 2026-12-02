@@ -1,4 +1,4 @@
-// The token radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-6: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the floor that the watchlist's own rule would keep: no token on record,

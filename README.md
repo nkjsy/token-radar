@@ -110,6 +110,9 @@ Writes `board.json`, `data.js`, `dashboard/`, `screenshots/` and `dossier.json`.
 
 - `main.ts` — the entry point: snapshot in, board and dossier out.
 - `lib/model.ts` — the model, the board, the farm plans, the dashboard's data.
-- `dashboard/` — the page: `index.html`, `app.css`, `app.js`.
+- `dashboard/` — the page: `index.html`, `app.css`, `app.js`. The page recomputes its own
+  headline numbers in the browser (an integrity strip under the spotlight: row count, implied
+  total, top row, sort order, and the fitted curve re-run on every row) and shows the five
+  biggest 7-day TVL moves above the board.
 - `vendor/makefun-board.ts` — make.fun's dashboard-dossier library, copied from the kit.
 - `screenshots/` — three pictures of the page: the board, a detail view, a filtered view.

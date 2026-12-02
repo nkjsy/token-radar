@@ -328,6 +328,25 @@ function closeDetail() {
 
 // ---------------------------------------------------------------- header, filters, hash routing
 
+// The integrity strip: the page recomputes its own headline numbers from the same data it renders,
+// so a reader can see the board and the numbers agree without trusting the build.
+function renderIntegrity() {
+  const n = D.rows.length;
+  const total = D.rows.reduce((s, r) => s + r.implied_value_usd, 0);
+  const top = D.rows[0];
+  const sorted = D.rows.every((r, i) => i === 0 || r.implied_value_usd <= D.rows[i - 1].implied_value_usd);
+  const agree = D.rows.filter((r) => impliedFor(r) === r.implied_value_usd).length;
+  const ok = sorted && agree === n;
+  $('integrity').textContent = `${ok ? '✓' : '✗'} Integrity — recomputed in this page from the same data: ${n} rows · implied total ${fmtMoney(total)} · top ${top.name} ${fmtMoney(top.implied_value_usd)} · rows sorted by implied value${sorted ? '' : ' (NOT SORTED)'} · the fitted curve recomputes ${agree}/${n} implied values exactly.`;
+}
+
+// The biggest 7-day TVL moves on the board, so the week's action is visible at a glance.
+function renderMovers() {
+  const movers = [...D.rows].filter((r) => r.change_7d !== null && r.change_7d !== undefined)
+    .sort((a, b) => Math.abs(b.change_7d) - Math.abs(a.change_7d)).slice(0, 5);
+  $('movers').textContent = 'Biggest 7-day moves: ' + movers.map((r) => `${r.name} ${fmtPct(r.change_7d)}`).join(' · ');
+}
+
 function renderHeader() {
   const total = D.rows.reduce((n, r) => n + r.implied_value_usd, 0);
   $('headstats').innerHTML = `
@@ -392,6 +411,8 @@ $('detail').addEventListener('click', (e) => { if (e.target === $('detail')) clo
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('detail').hidden) closeDetail(); });
 
 renderHeader();
+renderIntegrity();
+renderMovers();
 fillFilters();
 renderSpotlight();
 renderModel();
