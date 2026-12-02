@@ -64,7 +64,19 @@ expected = implied x launch odds
   measures only how much the curve itself moves. The same 1000 refits give every row a rank
   p10–p90 — how far its rank moves when the curve is refitted (Steakhouse Financial #1–#9,
   Veda #2–#19): the ranking is directional, and the range says by how much.
-  expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
+- **Out-of-sample check (2 Dec 2026, evaluation only)** — checked live against DefiLlama and
+  CoinGecko, 18 days after the snapshot: exactly one board row launched a token after 14 Nov —
+  infiniFi, TGE 17 Nov 15:30 UTC, rank #39, odds 40%, implied $10.9M. Its market cap on 2 Dec
+  is $1.16M, so the point estimate overshoots ~9× (log error 2.24, worse than the leave-one-out
+  median 1.17) — but the row's 80% conformal interval (about $1M–$120M) covers it, and a
+  two-week-old low-float TGE print is not a steady-state value. No other board row launched in
+  the 18 days: 1 launch against ~1–2 expected under a naive uniform-hazard reading of the odds,
+  so the count is consistent, and n=1 cannot discriminate the ranking. Doppler Finance now
+  records a token live, but its token traded before the snapshot (all-time high 11 Oct), so it
+  is a snapshot blind spot the rules already warn about, not a launch — its live market cap
+  ($12.6M) happens to sit almost exactly on its implied value ($13.0M). Nothing in the model
+  was refitted on any of this: the snapshot stays the model's only input.
+- **Farm economics** — each farm is costed against its own expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
   so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
   setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the
   capital is locked, not spent. FARM clears its costs, THIN does not but is close, SKIP is a farm
