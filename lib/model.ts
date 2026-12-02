@@ -265,6 +265,36 @@ export interface RowUncertainty {
   bootstrap_p90_usd: number;
   conformal_lo_usd: number;
   conformal_hi_usd: number;
+  /** The row's rank p10–p90 across the same 200 bootstrap refits: how far the row's rank moves when the curve is refitted on resampled comparables. */
+  rank_p10: number;
+  rank_p90: number;
+}
+
+/** A row's rank p10–p90 across the bootstrap refits of the curve: each refit re-ranks every
+ * protocol by its own implied value, and the range is the 10th and 90th percentile of the row's
+ * rank across the refits. Deterministic — the refits come from the same fixed seed as the
+ * bootstrap value ranges. */
+export function rankRanges(
+  protocols: SnapshotProtocol[],
+  fits: { a: number; b: number; c: number }[],
+): Map<string, { p10: number; p90: number }> {
+  const lists = new Map<string, number[]>();
+  for (const p of protocols) lists.set(p.slug, []);
+  for (const f of fits) {
+    const vals = protocols.map((p) => ({
+      slug: p.slug,
+      v: Math.exp(f.a + f.b * Math.log(p.tvl_usd) + f.c * Math.log(Math.max(1, p.chains.length))),
+    }));
+    vals.sort((a, b) => b.v - a.v || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+    vals.forEach((x, i) => lists.get(x.slug)!.push(i + 1));
+  }
+  const out = new Map<string, { p10: number; p90: number }>();
+  for (const [slug, ranks] of lists) {
+    const sorted = [...ranks].sort((a, b) => a - b);
+    const at = (q: number): number => sorted[Math.floor(q * (sorted.length - 1))]!;
+    out.set(slug, { p10: at(0.1), p90: at(0.9) });
+  }
+  return out;
 }
 
 /** One comparable the curve was fitted on, for the detail view's nearest neighbours. */
@@ -850,6 +880,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const curve = fitCurve(comps);
   const odds = oddsTable(snapshot);
   const boot = bootstrapFits(comps);
+  const rankR = rankRanges([...chosen.values()], boot);
   const conf = conformalInterval(comps);
   const scored = [...chosen.values()].map((p) => {
     const { implied, odds: o, odds_table, odds_logistic, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
@@ -859,8 +890,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       bootstrap_p90_usd: Math.round(range.p90),
       conformal_lo_usd: Math.round(implied * Math.exp(-conf.q_log)),
       conformal_hi_usd: Math.round(implied * Math.exp(conf.q_log)),
+      // The rank range is filled in below, once the row's rank is known.
+      rank_p10: 0,
+      rank_p90: 0,
     };
-    return { p, implied, odds: o, odds_table, odds_logistic, expected, age, farm: farmEconomics(p, age, expected), uncertainty };
+    return { p, implied, odds: o, odds_table, odds_logistic, expected, age, farm: farmEconomics(p, age, expected), uncertainty, rankRange: rankR.get(p.slug) };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -885,7 +919,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       expected_value_usd: s.expected,
       age_days: s.age,
       farm: s.farm,
-      uncertainty: s.uncertainty,
+      uncertainty: {
+        ...s.uncertainty,
+        rank_p10: s.rankRange?.p10 ?? i + 1,
+        rank_p90: s.rankRange?.p90 ?? i + 1,
+      },
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));

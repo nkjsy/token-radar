@@ -61,7 +61,9 @@ expected = implied x launch odds
   (fixed seed, so the ranges are the same on every run), and a conformal interval from leave-one-out
   residuals. The conformal interval covers 81.5% of the held-out comparables' true market caps (75 of
   92) — measured, not assumed — and the bootstrap range is the narrower of the two, because it
-  measures only how much the curve itself moves.
+  measures only how much the curve itself moves. The same 200 refits give every row a rank
+  p10–p90 — how far its rank moves when the curve is refitted (Steakhouse Financial #1–#9,
+  Veda #2–#19): the ranking is directional, and the range says by how much.
   expected value, and an active farmer's points are worth 25× a passive deposit of the same size,
   so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
   setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the
