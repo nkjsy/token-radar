@@ -73,11 +73,14 @@ export interface ModelConstants {
   /** The launch odds are clamped to this floor and cap: a bucket never claims 0% or 100%. */
   odds_floor: number;
   odds_cap: number;
+  /** An active farmer's points are worth this many times a passive deposit of the same size: a stated assumption, not a measurement. */
+  points_mult: number;
 }
 
 export const MODEL: ModelConstants = {
   odds_floor: 0.05,
   odds_cap: 0.95,
+  points_mult: 25,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
@@ -323,6 +326,8 @@ export interface RadarData {
   validation: ModelValidation;
   comps: CompRow[];
   farm_counts: FarmCounts;
+  /** The verdict counts at each farmer-points multiplier (see farmSensitivity): how load-bearing the 25× assumption is. */
+  farm_sensitivity: { mult: number; farm: number; thin: number; skip: number }[];
   coverage: CoverageAudit;
   rows: RadarRow[];
   live: LiveRow[];
@@ -934,7 +939,7 @@ function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): s
  * not spent, so it is not in the cost. FARM clears its costs; THIN does not but is close; SKIP
  * is a farm whose gas alone exceeds its capital, or whose net is under -$25.
  */
-export function farmEconomics(p: SnapshotProtocol, age: number | null, expected: number): FarmEconomics {
+export function farmEconomics(p: SnapshotProtocol, age: number | null, expected: number, pointsMult: number = MODEL.points_mult): FarmEconomics {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weeks = Math.max(1, Math.round(hold / 7));
@@ -943,7 +948,7 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, expected:
   const timeHours = (45 + 10 * weeks) / 60;
   const timeCost = timeHours * 10;
   const netCost = gasTotal + timeCost;
-  const share = p.tvl_usd > 0 ? (25 * capital) / p.tvl_usd : 0;
+  const share = p.tvl_usd > 0 ? (pointsMult * capital) / p.tvl_usd : 0;
   const expectedGain = 0.1 * expected * share;
   const net = expectedGain - netCost;
   const verdict: FarmEconomics['verdict'] = gasTotal > capital || net < -25 ? 'SKIP' : net <= 0 ? 'THIN' : 'FARM';
@@ -959,6 +964,29 @@ export function farmEconomics(p: SnapshotProtocol, age: number | null, expected:
     verdict,
   };
 }
+/**
+ * The verdict counts at each farmer-points multiplier: the 25× assumption is load-bearing, so the
+ * board shows how the verdicts move instead of hiding it. At 5× nothing clears its costs; at
+ * 100× most rows do. The farm ranking (best net first) barely moves — only the verdict counts do.
+ */
+export function farmSensitivity(board: BoardRow[], snapshot: Snapshot): { mult: number; farm: number; thin: number; skip: number }[] {
+  const index = bySlug(snapshot.protocols);
+  return [5, 10, 25, 50, 100].map((mult) => {
+    let farm = 0;
+    let thin = 0;
+    let skip = 0;
+    for (const row of board) {
+      const p = index.get(row.slug);
+      if (!p) continue;
+      const v = farmEconomics(p, row.age_days, row.model.expected_value_usd, mult).verdict;
+      if (v === 'FARM') farm++;
+      else if (v === 'THIN') thin++;
+      else skip++;
+    }
+    return { mult, farm, thin, skip };
+  });
+}
+
 function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
@@ -1232,6 +1260,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       farmCounts.best = { slug: r.slug, name: r.name, net_usd: r.model.farm.net_usd };
     }
   }
+  const sensitivity = farmSensitivity(board, snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -1252,6 +1281,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     },
     comps: compRows,
     farm_counts: farmCounts,
+    farm_sensitivity: sensitivity,
     coverage,
     rows: board.map(radarRow),
     live,

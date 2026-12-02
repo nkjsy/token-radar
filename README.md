@@ -68,7 +68,19 @@ expected = implied x launch odds
   capital is locked, not spent. FARM clears its costs, THIN does not but is close, SKIP is a farm
   whose gas alone exceeds its capital or whose net is under −$25. 36 of 178 rows clear their costs;
   the best farm is MetalX Swap (+$51.24 net, rank 143) — the top of the board is not always the best
-  farm. The 25× is a stated assumption, not a measurement; the verdict changes if it does.
+  farm. The 25× is a stated assumption, not a measurement, so the board shows how the verdicts
+  move with it — the sensitivity table is computed on every run and printed in the dashboard:
+
+  | Farmer points | FARM | THIN | SKIP |
+  |---------------|-----:|-----:|-----:|
+  | 5×            |    0 |   65 |  113 |
+  | 10×           |    3 |   77 |   98 |
+  | 25×           |   36 |   78 |   64 |
+  | 50×           |   79 |   44 |   55 |
+  | 100×          |  114 |   11 |   53 |
+
+  At 5× nothing clears its costs; at 100× most rows do. The farm ranking barely moves — only
+  the verdict counts do.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)
 plus the 138 pre-token protocols below the floor that the watchlist's own rule keeps — 178 rows.
