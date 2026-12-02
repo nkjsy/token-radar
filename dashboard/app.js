@@ -139,10 +139,11 @@ const state = {
   sort: 'rank', sortDir: 1,
 };
 
-/** The curve's implied value for a row, recomputed from the fitted curve: exp(a + b x ln TVL). */
+/** The curve's implied value for a row, recomputed from the fitted curve: exp(a + b x ln TVL + c x ln chains). */
 function impliedFor(row) {
   if (!(row.tvl_usd > 0)) return 1;
-  return Math.max(1, Math.round(Math.exp(D.curve.intercept + D.curve.slope * Math.log(row.tvl_usd))));
+  const chains = Math.max(1, (row.chains || []).length);
+  return Math.max(1, Math.round(Math.exp(D.curve.intercept + D.curve.slope * Math.log(row.tvl_usd) + (D.curve.chain_coef || 0) * Math.log(chains))));
 }
 
 function currentRows() {
@@ -214,16 +215,17 @@ function renderModel() {
   const v = D.validation;
   const vt = (config) => v.value_tests.find((t) => t.config === config);
   const curve = vt('curve');
+  const shipped = vt('curve+chain');
   const cat = vt('category');
   const flat = vt('flat');
   const top = D.rows[0];
   const fc = D.farm_counts;
   const cf = D.validation.conformal;
   $('model-list').innerHTML = `
-    <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL), least squares over ${c.comps} live-token comparables (clean comparables only). R² ${c.r2.toFixed(2)}: size is priced sub-linearly.</li>
+    <li><b>Fitted curve</b> — log(market cap) = ${c.intercept.toFixed(2)} + ${c.slope.toFixed(2)} × log(TVL) ${c.chain_coef >= 0 ? '+' : '−'} ${Math.abs(c.chain_coef).toFixed(2)} × log(chains), least squares over ${c.comps} live-token comparables (clean comparables only). R² ${c.r2.toFixed(2)}: size is priced sub-linearly, and a protocol spread over more chains is priced lower at the same TVL.</li>
     <li><b>Launch odds</b> — the share of dated protocols of the same age that already record a token (${D.odds.dated} dated; base rate ${(D.odds.base_rate * 100).toFixed(0)}%): 25% under 180 days, 82% over 1,100 days.</li>
     <li><b>Expected value</b> — implied × launch odds. The board ranks by implied value; sort the Odds or Expected column to re-rank by either.</li>
-    <li><b>Validation</b> — held out, median |log error| (lower is better): the curve ${curve.loo.toFixed(2)} leave-one-out and ${curve.walk_forward.toFixed(2)} walk-forward, against the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. Growth, age and chain-count terms failed the same tests.</li>
+    <li><b>Validation</b> — held out, median |log error| (lower is better): the curve + chain count ${shipped.loo.toFixed(2)} leave-one-out and ${shipped.walk_forward.toFixed(2)} walk-forward, against the curve alone ${curve.loo.toFixed(2)} / ${curve.walk_forward.toFixed(2)}, the flat median ${flat.loo.toFixed(2)} / ${flat.walk_forward.toFixed(2)} and the per-category median (radar-4) ${cat.loo.toFixed(2)} / ${cat.walk_forward.toFixed(2)}. The chain term is kept: it wins leave-one-out, walk-forward and a repeated 5-fold CV against the curve alone, and its coefficient is negative in every leave-one-out refit. Growth and age terms failed the same tests.</li>
     <li><b>Uncertainty</b> — the implied value is a point on a fitted curve, not a measurement: the 80% conformal interval (leave-one-out residuals, ${cf.n} comparables) covers ${(cf.coverage * 100).toFixed(1)}% of held-out market caps, and the bootstrap p10–p90 over ${cf.bootstrap_fits} refits of the curve is shown per row in the detail view.</li>
     <li><b>Farm economics</b> — every row is costed: gas over the hold plus time at $10 an hour, against the expected gain of a 10% airdrop pool times an active farmer's share (25× a passive deposit, a stated assumption). ${fc.farm} of ${D.rows.length} rows clear their costs, ${fc.thin} are thin and ${fc.skip} are not worth farming; the best farm is ${esc(fc.best.name)} (${fc.best.net_usd >= 0 ? '+' : ''}${fmtUsd(fc.best.net_usd)} net). The top of the board is not always the best farm.</li>
     <li><b>Top row</b> — ${esc(top.name)} at ${fmtMoney(top.implied_value_usd)} implied, ${fmtMoney(top.expected_value_usd)} expected; the board's implied values run from ${fmtMoney(D.rows[0].implied_value_usd)} down to ${fmtMoney(D.rows[D.rows.length - 1].implied_value_usd)}.</li>`;
@@ -288,10 +290,10 @@ function openDetail(slug, live) {
       <div class="d-cell"><span>Expected value</span><b>${fmtMoney(row.expected_value_usd)}</b></div>`;
     const tvlRank = [...D.rows].sort((a, b) => b.tvl_usd - a.tvl_usd).findIndex((r) => r.slug === row.slug) + 1;
     const catRank = D.rows.filter((r) => r.category === row.category).sort((a, b) => b.implied_value_usd - a.implied_value_usd).findIndex((r) => r.slug === row.slug) + 1;
-    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. The fitted curve prices its ${fmtMoney(row.tvl_usd)} of TVL at ${fmtMoney(implied)} (log(market cap) = ${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × log(TVL), fitted on ${D.curve.comps} live-token comparables). It has run ${fmtAge(row.age_days)} with no token on record, and protocols of that age launch ${(row.launch_odds * 100).toFixed(0)}% of the time${bucketInfo ? ` (${bucketInfo.label} bucket, ${bucketInfo.n} protocols)` : ' (base rate — no listing date on record)'}, so the expected launch value is ${fmtMoney(row.expected_value_usd)}. Its TVL moved ${fmtPct(row.change_7d)} over 7 days — shown, not a pricing input: the 7-day growth term failed the blind tests.`;
+    $('d-why').textContent = `${row.name} is the #${tvlRank} pre-token protocol by TVL and #${catRank} in ${row.category || 'its category'} by implied value. The fitted curve prices its ${fmtMoney(row.tvl_usd)} of TVL at ${fmtMoney(implied)} (log(market cap) = ${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × log(TVL) ${D.curve.chain_coef >= 0 ? '+' : '−'} ${Math.abs(D.curve.chain_coef).toFixed(2)} × log(chains), fitted on ${D.curve.comps} live-token comparables; it runs on ${(row.chains || []).length} chain${(row.chains || []).length === 1 ? '' : 's'}, so the chain term prices it lower than a single-chain protocol at the same TVL). It has run ${fmtAge(row.age_days)} with no token on record, and protocols of that age launch ${(row.launch_odds * 100).toFixed(0)}% of the time${bucketInfo ? ` (${bucketInfo.label} bucket, ${bucketInfo.n} protocols)` : ' (base rate — no listing date on record)'}, so the expected launch value is ${fmtMoney(row.expected_value_usd)}. Its TVL moved ${fmtPct(row.change_7d)} over 7 days — shown, not a pricing input: the 7-day growth term failed the blind tests.`;
     $('d-model').innerHTML = `
       <tr><th>TVL</th><td class="num">${fmtMoney(row.tvl_usd)}</td></tr>
-      <tr><th>Curve: exp(${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × ln TVL)</th><td class="num">${fmtMoney(implied)}</td></tr>
+      <tr><th>Curve: exp(${D.curve.intercept.toFixed(2)} + ${D.curve.slope.toFixed(2)} × ln TVL ${D.curve.chain_coef >= 0 ? '+' : '−'} ${Math.abs(D.curve.chain_coef).toFixed(2)} × ln chains)</th><td class="num">${fmtMoney(implied)}</td></tr>
       <tr><th>= implied value</th><td class="num"><b>${fmtMoney(implied)}</b></td></tr>
       <tr><th>× launch odds${bucketInfo ? ` (${esc(bucketInfo.label)}, ${bucketInfo.n} protocols)` : ' (base rate)'}</th><td class="num">${row.launch_odds.toFixed(2)}</td></tr>
       <tr><th>= expected value</th><td class="num"><b>${fmtMoney(row.expected_value_usd)}</b></td></tr>

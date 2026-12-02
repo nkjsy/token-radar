@@ -13,11 +13,16 @@
 // live-token comparables; a term is kept only when it wins both). The tests are run on every run
 // and printed in the dashboard, so the numbers below are the snapshot's own verdict, not a claim:
 //
-//   curve      = log(mcap) = a + b x log(TVL), least squares over the live-token comparables
-//                (a market cap over $0 and TVL over $0, not an exchange, a versioned pool or a
-//                wrapped, staked or bridged product). Bigger protocols trade at lower multiples,
-//                so the curve values size sub-linearly; the flat median and the per-category
-//                median both lose to it on both tests (see validation in buildRadar).
+//   curve      = log(mcap) = a + b x log(TVL) + c x log(chains), least squares over the
+//                live-token comparables (a market cap over $0 and TVL over $0, not an
+//                exchange, a versioned pool or a wrapped, staked or bridged product). Bigger
+//                protocols trade at lower multiples, so the curve values size sub-linearly,
+//                and a protocol spread over more chains is priced lower at the same TVL
+//                (c is negative); the flat median and the per-category median both lose to
+//                it on both tests (see validation in buildRadar). The chain term earned its
+//                place: it wins leave-one-out (median and mean), the walk-forward split and
+//                a repeated 5-fold CV against the curve alone, and its coefficient is
+//                negative in every one of the 92 leave-one-out refits.
 //   implied    = exp(a + b x log(TVL)), the curve's value for the protocol's own TVL
 //   odds       = the share of protocols of the same age that already record a token, read over
 //                the snapshot's dated protocols (age buckets 0-180d, 180-365d, 365-730d,
@@ -30,10 +35,11 @@
 //
 // Terms the blind tests rejected, and the model does not use: the per-category median multiple
 // (radar-4's model — it loses to the curve on both tests), the 7-day growth multiplier and the
-// maturity multiplier (each helps one test and hurts the other), and the chain-count term (it
-// gains 0.02 on leave-one-out and 0.01 walk-forward, inside the noise margin, and loses
-// leave-one-out outright on the full comparable set). Growth is still shown on every row — it is
-// a fact of the protocol, just not a pricing input the evidence supports. No protocol name is
+// maturity multiplier (each helps one test and hurts the other). The growth term is not even
+// stable: its coefficient flips sign across the 92 leave-one-out refits ([-3.90..+1.20]), and
+// adding it to the curve-plus-chain model worsens the mean leave-one-out error and the repeated
+// 5-fold CV even where the median moves. Growth is still shown on every row — it is a fact of
+// the protocol, just not a pricing input the evidence supports. No protocol name is
 // ever special-cased: the same functions score every row.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
@@ -72,7 +78,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -165,10 +171,12 @@ export interface LiveRow {
   change_7d: number | null;
 }
 
-/** The fitted curve: log(mcap) = intercept + slope x log(TVL), least squares over the comparables. */
+/** The fitted curve: log(mcap) = intercept + slope x log(TVL) + chain_coef x log(chains), least squares over the comparables. */
 export interface CurveFit {
   intercept: number;
   slope: number;
+  /** The chain-count coefficient: negative, so a protocol spread over more chains is priced lower at the same TVL. */
+  chain_coef: number;
   /** R-squared of the fit on the comparables. */
   r2: number;
   /** How many comparables the fit ran on. */
@@ -395,28 +403,28 @@ function olsFit(rows: { x: number[]; y: number }[]): number[] | null {
   return M.map((row, i) => row[k]! / row[i]!);
 }
 
-/** The fitted curve: log(mcap) = intercept + slope x log(TVL), least squares over the comparables. */
+/** The fitted curve: log(mcap) = intercept + slope x log(TVL) + chain_coef x log(chains), least squares over the comparables. */
 export function fitCurve(comps: SnapshotProtocol[]): CurveFit {
   if (comps.length < 10) throw new SnapshotError(`only ${comps.length} comparables to fit the curve on`);
-  const rows = comps.map((p) => ({ x: [1, Math.log(p.tvl_usd)], y: Math.log(p.mcap_usd!) }));
+  const rows = comps.map((p) => ({ x: [1, Math.log(p.tvl_usd), Math.log(Math.max(1, p.chains.length))], y: Math.log(p.mcap_usd!) }));
   const beta = olsFit(rows);
   if (beta === null) throw new SnapshotError('the curve fit is singular');
-  const [intercept, slope] = beta as [number, number];
+  const [intercept, slope, chainCoef] = beta as [number, number, number];
   const meanY = rows.reduce((s, r) => s + r.y, 0) / rows.length;
   let ssRes = 0;
   let ssTot = 0;
   for (const r of rows) {
-    const pred = intercept + slope * r.x[1]!;
+    const pred = intercept + slope * r.x[1]! + chainCoef * r.x[2]!;
     ssRes += (r.y - pred) ** 2;
     ssTot += (r.y - meanY) ** 2;
   }
-  return { intercept: round4(intercept), slope: round4(slope), r2: round4(ssTot > 0 ? 1 - ssRes / ssTot : 0), comps: comps.length };
+  return { intercept: round4(intercept), slope: round4(slope), chain_coef: round4(chainCoef), r2: round4(ssTot > 0 ? 1 - ssRes / ssTot : 0), comps: comps.length };
 }
 
-/** The curve's implied value for a TVL: exp(intercept + slope x log(TVL)), at least $1. */
-export function curveImplied(tvl: number, curve: CurveFit): number {
+/** The curve's implied value for a TVL on a number of chains: exp(intercept + slope x log(TVL) + chain_coef x log(chains)), at least $1. */
+export function curveImplied(tvl: number, chains: number, curve: CurveFit): number {
   if (!(tvl > 0)) return 1;
-  return Math.max(1, Math.round(Math.exp(curve.intercept + curve.slope * Math.log(tvl))));
+  return Math.max(1, Math.round(Math.exp(curve.intercept + curve.slope * Math.log(tvl) + curve.chain_coef * Math.log(Math.max(1, chains)))));
 }
 
 /** The age buckets the launch odds are read in, in days. */
@@ -451,22 +459,22 @@ const BOOTSTRAP_SEED = 0x52414452; // "RADAR"
  * percentile of its implied value across these 200 fits: it measures how much the curve itself
  * moves, not how far any one protocol sits from it.
  */
-export function bootstrapFits(comps: SnapshotProtocol[]): { a: number; b: number }[] {
+export function bootstrapFits(comps: SnapshotProtocol[]): { a: number; b: number; c: number }[] {
   const rand = mulberry32(BOOTSTRAP_SEED);
-  const fits: { a: number; b: number }[] = [];
+  const fits: { a: number; b: number; c: number }[] = [];
   for (let i = 0; i < BOOTSTRAP_FITS; i++) {
     const sample: SnapshotProtocol[] = [];
     for (let j = 0; j < comps.length; j++) sample.push(comps[Math.floor(rand() * comps.length)]!);
-    const rows = sample.map((p) => ({ x: [1, Math.log(p.tvl_usd)], y: Math.log(p.mcap_usd!) }));
+    const rows = sample.map((p) => ({ x: [1, Math.log(p.tvl_usd), Math.log(Math.max(1, p.chains.length))], y: Math.log(p.mcap_usd!) }));
     const beta = olsFit(rows);
-    if (beta !== null) fits.push({ a: beta[0]!, b: beta[1]! });
+    if (beta !== null) fits.push({ a: beta[0]!, b: beta[1]!, c: beta[2]! });
   }
   return fits;
 }
 
 /** A row's bootstrap p10–p90 implied value across the refitted curves. */
-export function bootstrapRange(tvlUsd: number, fits: { a: number; b: number }[]): { p10: number; p90: number } {
-  const vals = fits.map((f) => Math.exp(f.a + f.b * Math.log(tvlUsd))).sort((a, b) => a - b);
+export function bootstrapRange(tvlUsd: number, chains: number, fits: { a: number; b: number; c: number }[]): { p10: number; p90: number } {
+  const vals = fits.map((f) => Math.exp(f.a + f.b * Math.log(tvlUsd) + f.c * Math.log(Math.max(1, chains)))).sort((a, b) => a - b);
   const at = (q: number): number => vals[Math.floor(q * (vals.length - 1))]!;
   return { p10: at(0.1), p90: at(0.9) };
 }
@@ -482,11 +490,11 @@ export function conformalInterval(comps: SnapshotProtocol[]): { q_log: number; c
   const absRes: number[] = [];
   for (let i = 0; i < comps.length; i++) {
     const rest = comps.filter((_, j) => j !== i);
-    const rows = rest.map((p) => ({ x: [1, Math.log(p.tvl_usd)], y: Math.log(p.mcap_usd!) }));
+    const rows = rest.map((p) => ({ x: [1, Math.log(p.tvl_usd), Math.log(Math.max(1, p.chains.length))], y: Math.log(p.mcap_usd!) }));
     const beta = olsFit(rows);
     if (beta === null) continue;
     const p = comps[i]!;
-    absRes.push(Math.abs(Math.log(p.mcap_usd!) - (beta[0]! + beta[1]! * Math.log(p.tvl_usd))));
+    absRes.push(Math.abs(Math.log(p.mcap_usd!) - (beta[0]! + beta[1]! * Math.log(p.tvl_usd) + beta[2]! * Math.log(Math.max(1, p.chains.length)))));
   }
   const sorted = [...absRes].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil((sorted.length + 1) * 0.8) - 1);
@@ -522,7 +530,7 @@ export function valueFor(
   model: ModelConstants = MODEL,
 ): { implied: number; odds: number; expected: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
-  const implied = curveImplied(protocol.tvl_usd, curve);
+  const implied = curveImplied(protocol.tvl_usd, protocol.chains.length, curve);
   const o = launchOdds(age, odds, model);
   return { implied, odds: o, expected: Math.max(1, Math.round(implied * o)), age };
 }
@@ -655,7 +663,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const conf = conformalInterval(comps);
   const scored = [...chosen.values()].map((p) => {
     const { implied, odds: o, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
-    const range = bootstrapRange(p.tvl_usd, boot);
+    const range = bootstrapRange(p.tvl_usd, p.chains.length, boot);
     const uncertainty: RowUncertainty = {
       bootstrap_p10_usd: Math.round(range.p10),
       bootstrap_p90_usd: Math.round(range.p90),

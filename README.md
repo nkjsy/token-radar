@@ -5,7 +5,7 @@ snapshot of every protocol, find the ones that still record no token and are not
 staked or bridged product of one that trades, rank them by what a launch would be worth, and
 hand in a dashboard showing the board, a detail view per protocol, and the steps to farm it.
 
-## Model (radar-5)
+## Model (radar-6)
 
 Implied value follows only from the snapshot's own figures, and every term in it earned its
 place on two blind tests — leave-one-out and a walk-forward split over the live-token
@@ -13,16 +13,20 @@ comparables. The tests run on every run and their numbers are printed in the das
 what follows is the snapshot's own verdict, not a claim:
 
 ```
-implied  = exp(a + b x ln TVL)          (a, b fitted on every run, never written in by hand)
+implied  = exp(a + b x ln TVL + c x ln chains)   (a, b, c fitted on every run, never written in by hand)
 expected = implied x launch odds
 ```
 
-- **Fitted curve** — log(market cap) = 9.11 + 0.39 × log(TVL), least squares over the 92
+- **Fitted curve** — log(market cap) = 9.42 + 0.39 × log(TVL) − 0.17 × log(chains), least squares over the 92
   live-token comparables (a market cap over $0 and TVL over $0, not an exchange, a versioned
-  pool or a wrapped, staked or bridged product). R² 0.10: bigger protocols trade at lower
-  multiples, so the curve values size sub-linearly. Held out it beats the flat global median
-  (1.18 vs 1.54 leave-one-out, 0.74 vs 1.51 walk-forward, median |log error|) and the
-  per-category median that radar-4 used (1.71 / 1.62).
+  pool or a wrapped, staked or bridged product). R² 0.11: bigger protocols trade at lower
+  multiples, so the curve values size sub-linearly, and a protocol spread over more chains is
+  priced lower at the same TVL. Held out it beats the flat global median
+  (1.17 vs 1.54 leave-one-out, 0.73 vs 1.51 walk-forward, median |log error|), the
+  per-category median that radar-4 used (1.71 / 1.62) and the curve without the chain term
+  (1.18 / 0.74). The chain term is kept because it wins on all four cuts — leave-one-out
+  median and mean, walk-forward and a repeated 5-fold CV (1.13 vs 1.23) — and its coefficient
+  is negative in every one of the 92 leave-one-out refits.
 - **Launch odds** — the share of dated protocols of the same age that already record a token
   (532 dated protocols, base rate 49%): 25% under 180 days, 36% at 180–730 days, 56% at
   730–1,100 days, 82% over 1,100 days; unknown age takes the base rate. The age bucket beats
@@ -31,10 +35,14 @@ expected = implied x launch odds
 - **Expected value** — implied × launch odds. The board ranks by implied value; the Odds and
   Expected columns sort either way.
 - **Terms tested and not kept** — the per-category median multiple, the 7-day growth
-  multiplier, the maturity multiplier and the chain-count term. Growth and age each gain at
-  most 0.02 on one test and lose the other; chain count gains 0.02 and 0.01, inside the noise
-  margin, and loses leave-one-out outright on the full comparable set. Growth is still shown
-  on every row — a fact of the protocol, just not a pricing input the evidence supports.
+  multiplier and the maturity multiplier. Growth is the clearest rejection: its coefficient
+  flips sign across the 92 leave-one-out refits (−3.90 to +1.20), and adding it to the
+  curve-plus-chain model worsens the mean leave-one-out error and the repeated 5-fold CV even
+  where the median moves; a quadratic or cubic curve, a median (LAD) fit, a trimmed fit and
+  shrunk category intercepts all lose to the shipped model on the same tests, as does fitting
+  on a wider comparable set (125 or 128 protocols: R² rises to 0.17–0.19 but both blind tests
+  get worse). Growth is still shown on every row — a fact of the protocol, just not a pricing
+  input the evidence supports.
 - **Farm plans** — seven steps: the action follows the protocol's category (a vault deposit for a yield
   protocol, liquidity for a DEX, a supply for a lender), then a second, different qualifying action
   so the wallet shows more than a single deposit, then the weekly step, the hold, the claim and the
@@ -52,8 +60,8 @@ expected = implied x launch odds
   so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
   setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the
   capital is locked, not spent. FARM clears its costs, THIN does not but is close, SKIP is a farm
-  whose gas alone exceeds its capital or whose net is under −$25. 33 of 178 rows clear their costs;
-  the best farm is MetalX Swap (+$44.11 net, rank 157) — the top of the board is not always the best
+  whose gas alone exceeds its capital or whose net is under −$25. 35 of 178 rows clear their costs;
+  the best farm is MetalX Swap (+$56.44 net, rank 143) — the top of the board is not always the best
   farm. The 25× is a stated assumption, not a measurement; the verdict changes if it does.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)
