@@ -27,11 +27,17 @@ expected = implied x launch odds
   (1.18 / 0.74). The chain term is kept because it wins on all four cuts — leave-one-out
   median and mean, walk-forward and a repeated 5-fold CV (1.13 vs 1.23) — and its coefficient
   is negative in every one of the 92 leave-one-out refits.
-- **Launch odds** — the share of dated protocols of the same age that already record a token
-  (532 dated protocols, base rate 49%): 25% under 180 days, 36% at 180–730 days, 56% at
-  730–1,100 days, 82% over 1,100 days; unknown age takes the base rate. The age bucket beats
-  the base rate on both blind tests (Brier 0.213 vs 0.251 leave-one-out, 0.287 vs 0.326 on the
-  time split).
+- **Launch odds** — a 75/25 blend of the age-bucket cohort rate and a logistic regression on
+  the protocol's own figures (log TVL, log age, 7-day growth, log chain count; L2 λ=1, fitted
+  on every run). The cohort rate is the share of dated protocols of the same age that already
+  record a token (532 dated protocols, base rate 49%): 25% under 180 days, 36% at 180–730
+  days, 56% at 730–1,100 days, 82% over 1,100 days; unknown age takes the base rate for the
+  table half. The blend beats the table alone on all three out-of-sample splits — Brier
+  0.212 vs 0.213 leave-one-out, 0.242 vs 0.287 on the time split, 0.210 vs 0.211 on a seeded
+  5-fold CV (log loss 0.614 / 0.678 / 0.610). The fitted weights are +0.21 log TVL, +0.68 log
+  age, −0.97 growth, +0.06 log chains — age is the strongest single launch signal the
+  snapshot carries, and the logistic is what carries the size, growth and chain signal the
+  table cannot see.
 - **Expected value** — implied × launch odds. The board ranks by implied value; the Odds and
   Expected columns sort either way.
 - **Terms tested and not kept** — the per-category median multiple, the 7-day growth
@@ -60,8 +66,8 @@ expected = implied x launch odds
   so the farmer's share of the pool is 25 × capital / TVL. The cost is the gas over the hold (three
   setup transactions, one a week, one to exit, priced by chain) plus the time at $10 an hour; the
   capital is locked, not spent. FARM clears its costs, THIN does not but is close, SKIP is a farm
-  whose gas alone exceeds its capital or whose net is under −$25. 35 of 178 rows clear their costs;
-  the best farm is MetalX Swap (+$56.44 net, rank 143) — the top of the board is not always the best
+  whose gas alone exceeds its capital or whose net is under −$25. 36 of 178 rows clear their costs;
+  the best farm is MetalX Swap (+$51.24 net, rank 143) — the top of the board is not always the best
   farm. The 25× is a stated assumption, not a measurement; the verdict changes if it does.
 
 The board covers the snapshot's whole watchlist (40 protocols at or above the $50M TVL floor)

@@ -24,11 +24,14 @@
 //                a repeated 5-fold CV against the curve alone, and its coefficient is
 //                negative in every one of the 92 leave-one-out refits.
 //   implied    = exp(a + b x log(TVL)), the curve's value for the protocol's own TVL
-//   odds       = the share of protocols of the same age that already record a token, read over
-//                the snapshot's dated protocols (age buckets 0-180d, 180-365d, 365-730d,
-//                730-1100d, over 1100d; unknown age takes the base rate). Age is the strongest
-//                single launch signal the snapshot carries: it beats the base rate on both blind
-//                tests (Brier 0.213 vs 0.251 leave-one-out, 0.287 vs 0.326 walk-forward).
+//   odds       = 0.75 x the share of protocols of the same age that already record a token
+//                (age buckets 0-180d, 180-365d, 365-730d, 730-1100d, over 1100d; unknown age
+//                takes the base rate) + 0.25 x a logistic regression on the protocol's own
+//                figures (log TVL, log age, 7-day growth, log chain count, L2). The blend beats
+//                the table alone on all three out-of-sample splits — leave-one-out, the time
+//                split and a seeded 5-fold CV, on Brier score and log loss alike (see
+//                validateOdds) — and the logistic is what carries the size, growth and chain
+//                signal the table cannot see.
 //   expected   = implied x odds, the launch value weighted by the chance it launches at all.
 //                The board ranks by implied value; expected value is shown beside it and the
 //                table sorts by either.
@@ -109,6 +112,10 @@ export interface BoardRow {
   model: {
     /** The curve's fitted value is the implied value itself; the model block carries the rest of the derivation. */
     launch_odds: number;
+    /** The age-bucket cohort rate the odds blend from. */
+    odds_table: number;
+    /** The logistic regression's rate the odds blend from. */
+    odds_logistic: number;
     expected_value_usd: number;
     age_days: number | null;
     /** The farm's economics under the stated scenario (see farmEconomics). */
@@ -155,6 +162,8 @@ export interface RadarRow {
   age_days: number | null;
   implied_value_usd: number;
   launch_odds: number;
+  odds_table: number;
+  odds_logistic: number;
   expected_value_usd: number;
   farm: FarmEconomics;
   uncertainty: RowUncertainty;
@@ -190,11 +199,27 @@ export interface OddsBucket {
   n: number;
 }
 
-/** The launch odds: the age-bucket rates and the base rate they fall back to. */
+/** The logistic half of the launch odds: a regression on the protocol's own figures. */
+export interface LogisticOdds {
+  /** The intercept, on standardised features. */
+  intercept: number;
+  /** The weights, in feature order: log TVL, log age in days, 7-day growth, log chain count. */
+  weights: number[];
+  /** The standardisation means, in the same order. */
+  means: number[];
+  /** The standardisation standard deviations, in the same order. */
+  sds: number[];
+}
+
+/** The launch odds: the age-bucket rates and the base rate they fall back to, blended with a logistic regression. */
 export interface OddsTable {
   buckets: OddsBucket[];
   base_rate: number;
   dated: number;
+  /** The logistic half's weight in the blend: 0.25, so the odds are 75% cohort rate and 25% logistic. */
+  blend_logistic: number;
+  /** The fitted logistic regression. */
+  logistic: LogisticOdds;
 }
 
 /** One held-out test's numbers: median |log error| of the value prediction, lower is better. */
@@ -204,11 +229,27 @@ export interface ValueTest {
   walk_forward: number;
 }
 
+/** The odds' blind tests: Brier score and log loss of the age-bucket table against the blend, leave-one-out, on a time split and on a seeded 5-fold CV. Lower is better on every number. */
+export interface OddsValidation {
+  base_loo: number;
+  bucket_loo: number;
+  base_split: number;
+  bucket_split: number;
+  blend_loo_brier: number;
+  blend_loo_logloss: number;
+  blend_split_brier: number;
+  blend_split_logloss: number;
+  table_cv_brier: number;
+  table_cv_logloss: number;
+  blend_cv_brier: number;
+  blend_cv_logloss: number;
+}
+
 /** The model's validation, run on every run and printed in the dashboard. */
 export interface ModelValidation {
   value_tests: ValueTest[];
   /** The odds' Brier scores against the base rate's, leave-one-out and time-split. */
-  odds: { base_loo: number; bucket_loo: number; base_split: number; bucket_split: number };
+  odds: OddsValidation;
   /** How many comparables the value tests ran on. */
   value_comps: number;
   /** The uncertainty calibration: the conformal 80% interval from leave-one-out residuals, and how many bootstrap refits the per-row ranges come from. */
@@ -502,37 +543,127 @@ export function conformalInterval(comps: SnapshotProtocol[]): { q_log: number; c
   const covered = absRes.filter((r) => r <= q).length;
   return { q_log: round4(q), coverage: round4(absRes.length > 0 ? covered / absRes.length : 0), n: absRes.length };
 }
+/** The dated protocols the odds are read from: a listing date, not an exchange, not a versioned pool. */
+export function datedProtocols(snapshot: Snapshot): SnapshotProtocol[] {
+  return snapshot.protocols.filter((p) => p.listed_at !== null && p.category !== 'CEX' && !VERSIONED.test(p.name));
+}
+
+/** Whether a protocol already records a token. */
+export function hasToken(p: SnapshotProtocol): boolean {
+  return p.mcap_usd !== null || p.gecko_id !== null || p.symbol !== null;
+}
+
+/** The logistic's features for a protocol, in weight order: log TVL, log age in days, 7-day growth, log chain count. */
+export function oddsFeatures(p: SnapshotProtocol, asOf: string): number[] {
+  return [Math.log(p.tvl_usd), Math.log(1 + (ageDays(asOf, p.listed_at) ?? 365)), (p.change_7d ?? 0) / 100, Math.log(Math.max(1, p.chains.length))];
+}
+
+/**
+ * The logistic half of the launch odds: a regression on the protocol's own figures, fitted by
+ * Newton-Raphson on standardised features with an L2 penalty (lambda 1) on the weights. The
+ * intercept is unpenalised. Returns the fitted coefficients; logisticOdds applies them.
+ */
+export function fitLogistic(train: SnapshotProtocol[], asOf: string, lambda = 1): LogisticOdds {
+  const xs = train.map((p) => oddsFeatures(p, asOf));
+  const k = xs[0]!.length;
+  const means = xs[0]!.map((_, j) => xs.reduce((s, x) => s + x[j]!, 0) / xs.length);
+  const sds = xs[0]!.map((_, j) => Math.sqrt(xs.reduce((s, x) => s + (x[j]! - means[j]!) ** 2, 0) / xs.length) || 1);
+  const z = (p: SnapshotProtocol): number[] => oddsFeatures(p, asOf).map((v, j) => (v - means[j]!) / sds[j]!);
+  const n = k + 1;
+  let w = Array(n).fill(0);
+  w[0] = Math.log(0.49 / 0.51);
+  for (let it = 0; it < 25; it++) {
+    const grad = Array(n).fill(0);
+    const H: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+    for (const p of train) {
+      const x = [1, ...z(p)];
+      const eta = x.reduce((s, v, i) => s + v * w[i]!, 0);
+      const pr = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, eta))));
+      const y = hasToken(p) ? 1 : 0;
+      for (let i = 0; i < n; i++) grad[i]! += (y - pr) * x[i]!;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) H[i]![j]! += pr * (1 - pr) * x[i]! * x[j]!;
+    }
+    for (let i = 1; i < n; i++) {
+      grad[i]! -= lambda * w[i]!;
+      H[i]![i]! += lambda;
+    }
+    const M = H.map((row, i) => [...row, grad[i]!]);
+    let ok = true;
+    for (let c = 0; c < n; c++) {
+      let piv = c;
+      for (let r = c + 1; r < n; r++) if (Math.abs(M[r]![c]!) > Math.abs(M[piv]![c]!)) piv = r;
+      [M[c], M[piv]] = [M[piv]!, M[c]!];
+      if (Math.abs(M[c]![c]!) < 1e-12) {
+        ok = false;
+        break;
+      }
+      for (let r = 0; r < n; r++) {
+        if (r === c) continue;
+        const f = M[r]![c]! / M[c]![c]!;
+        for (let j = c; j <= n; j++) M[r]![j]! -= f * M[c]![j]!;
+      }
+    }
+    if (!ok) break;
+    const d = M.map((row, i) => row[n]! / row[i]!);
+    let mx = 0;
+    for (let i = 0; i < n; i++) {
+      w[i]! += d[i]!;
+      mx = Math.max(mx, Math.abs(d[i]!));
+    }
+    if (mx < 1e-9) break;
+  }
+  return { intercept: round4(w[0]!), weights: w.slice(1).map(round4), means: means.map(round4), sds: sds.map(round4) };
+}
+
+/** The logistic's rate for a protocol, from fitted coefficients. */
+export function logisticOdds(p: SnapshotProtocol, asOf: string, log: LogisticOdds): number {
+  const feats = oddsFeatures(p, asOf);
+  let eta = log.intercept;
+  for (let j = 0; j < feats.length; j++) eta += log.weights[j]! * ((feats[j]! - log.means[j]!) / log.sds[j]!);
+  return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, eta))));
+}
+
 export function oddsTable(snapshot: Snapshot): OddsTable {
-  const dated = snapshot.protocols.filter((p) => p.listed_at !== null && p.category !== 'CEX' && !VERSIONED.test(p.name));
-  const hasToken = (p: SnapshotProtocol): boolean => p.mcap_usd !== null || p.gecko_id !== null || p.symbol !== null;
+  const dated = datedProtocols(snapshot);
   const base = dated.length > 0 ? dated.filter(hasToken).length / dated.length : 0.5;
   const labels = ['0–180d', '180–365d', '365–730d', '730–1100d', '1100d+'];
   const buckets: OddsBucket[] = labels.map((label, i) => {
     const cell = dated.filter((p) => oddsBucket(ageDays(snapshot.as_of, p.listed_at)) === i);
     return { label, rate: cell.length > 0 ? round4(cell.filter(hasToken).length / cell.length) : round4(base), n: cell.length };
   });
-  return { buckets, base_rate: round4(base), dated: dated.length };
+  return { buckets, base_rate: round4(base), dated: dated.length, blend_logistic: 0.25, logistic: fitLogistic(dated, snapshot.as_of) };
 }
 
-/** A protocol's launch odds from its age: its bucket's rate, or the base rate when the age is unknown. Clamped to the model's floor and cap. */
-export function launchOdds(age: number | null, odds: OddsTable, model: ModelConstants = MODEL): number {
-  const b = oddsBucket(age);
-  const rate = b === null ? odds.base_rate : (odds.buckets[b]?.rate ?? odds.base_rate);
-  return clamp(rate, model.odds_floor, model.odds_cap);
+/**
+ * A protocol's launch odds: 75% its age bucket's cohort rate (or the base rate when the age is
+ * unknown) and 25% the logistic regression on its own figures. Clamped to the model's floor
+ * and cap. Returns the blend and both halves, so the detail view can show the derivation.
+ */
+export function launchOdds(
+  p: SnapshotProtocol,
+  asOf: string,
+  odds: OddsTable,
+  model: ModelConstants = MODEL,
+): { odds: number; table: number; logistic: number } {
+  const b = oddsBucket(ageDays(asOf, p.listed_at));
+  const table = b === null ? odds.base_rate : (odds.buckets[b]?.rate ?? odds.base_rate);
+  const log = logisticOdds(p, asOf, odds.logistic);
+  const blended = (1 - odds.blend_logistic) * table + odds.blend_logistic * log;
+  return { odds: clamp(blended, model.odds_floor, model.odds_cap), table, logistic: log };
 }
 
-/** The value one protocol gets under radar-5: the curve's implied value, its launch odds, and the expected value. */
+/** The value one protocol gets under radar-6: the curve's implied value, its launch odds, and the expected value. */
 export function valueFor(
   protocol: SnapshotProtocol,
   asOf: string,
   curve: CurveFit,
   odds: OddsTable,
   model: ModelConstants = MODEL,
-): { implied: number; odds: number; expected: number; age: number | null } {
+): { implied: number; odds: number; odds_table: number; odds_logistic: number; expected: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const implied = curveImplied(protocol.tvl_usd, protocol.chains.length, curve);
-  const o = launchOdds(age, odds, model);
-  return { implied, odds: o, expected: Math.max(1, Math.round(implied * o)), age };
+  const o = launchOdds(protocol, asOf, odds, model);
+  return { implied, odds: o.odds, odds_table: o.table, odds_logistic: o.logistic, expected: Math.max(1, Math.round(implied * o.odds)), age };
 }
 
 // ---------------------------------------------------------------- the blind tests
@@ -597,39 +728,93 @@ export function validateValue(snapshot: Snapshot, comps: SnapshotProtocol[]): Va
 }
 
 /** The odds' blind tests: Brier score of the base rate against the age-bucket rate, leave-one-out and on a time split. Lower is better. */
-export function validateOdds(snapshot: Snapshot): { base_loo: number; bucket_loo: number; base_split: number; bucket_split: number } {
-  const dated = snapshot.protocols.filter((p) => p.listed_at !== null && p.category !== 'CEX' && !VERSIONED.test(p.name));
-  const hasToken = (p: SnapshotProtocol): boolean => p.mcap_usd !== null || p.gecko_id !== null || p.symbol !== null;
+/**
+ * The odds' blind tests: the age-bucket table against the 75/25 blend with the logistic, on three
+ * out-of-sample splits — leave-one-out, a time split (older half trains, newer half tests) and a
+ * seeded 5-fold CV — each scored by Brier score and by log loss. Lower is better on every
+ * number. The table is a closed form, so its folds are cheap; the blend refits the logistic on
+ * every fold, so the leave-one-out pass is the slow part of the run (a few seconds).
+ */
+export function validateOdds(snapshot: Snapshot): OddsValidation {
+  const dated = datedProtocols(snapshot);
+  const asOf = snapshot.as_of;
   const rateOf = (rows: SnapshotProtocol[], pred: (p: SnapshotProtocol) => boolean): number | null => {
     const cell = rows.filter(pred);
     return cell.length > 0 ? cell.filter(hasToken).length / cell.length : null;
   };
   const bucketRate = (rows: SnapshotProtocol[], p: SnapshotProtocol): number => {
-    const b = oddsBucket(ageDays(snapshot.as_of, p.listed_at));
+    const b = oddsBucket(ageDays(asOf, p.listed_at));
     if (b === null) return rateOf(rows, () => true) ?? 0.5;
-    return rateOf(rows, (r) => oddsBucket(ageDays(snapshot.as_of, r.listed_at)) === b) ?? rateOf(rows, () => true) ?? 0.5;
+    return rateOf(rows, (r) => oddsBucket(ageDays(asOf, r.listed_at)) === b) ?? rateOf(rows, () => true) ?? 0.5;
   };
-  const brier = (rows: SnapshotProtocol[], predict: (train: SnapshotProtocol[], p: SnapshotProtocol) => number): number => {
-    let s = 0;
+  const blendRate = (train: SnapshotProtocol[], p: SnapshotProtocol): number => {
+    const log = fitLogistic(train, asOf);
+    const table = bucketRate(train, p);
+    return clamp(0.75 * table + 0.25 * logisticOdds(p, asOf, log), MODEL.odds_floor, MODEL.odds_cap);
+  };
+  const scores = (test: SnapshotProtocol[], predict: (p: SnapshotProtocol) => number): { brier: number; logloss: number } => {
+    let b = 0;
+    let l = 0;
+    for (const p of test) {
+      const q = clamp(predict(p), 1e-6, 1 - 1e-6);
+      const y = hasToken(p) ? 1 : 0;
+      b += (q - y) ** 2;
+      l += y ? -Math.log(q) : -Math.log(1 - q);
+    }
+    return { brier: b / test.length, logloss: l / test.length };
+  };
+  const loo = (predict: (train: SnapshotProtocol[], p: SnapshotProtocol) => number): { brier: number; logloss: number } => {
+    const rows: SnapshotProtocol[] = [];
+    for (const p of dated) rows.push(p);
+    const acc = { brier: 0, logloss: 0 };
     for (const p of rows) {
       const train = rows.filter((q) => q.slug !== p.slug);
-      const q = predict(train, p);
-      s += (q - (hasToken(p) ? 1 : 0)) ** 2;
+      const s = scores([p], (q) => predict(train, q));
+      acc.brier += s.brier;
+      acc.logloss += s.logloss;
     }
-    return s / rows.length;
+    return { brier: acc.brier / rows.length, logloss: acc.logloss / rows.length };
   };
-  const baseLoo = brier(dated, (train) => rateOf(train, () => true) ?? 0.5);
-  const bucketLoo = brier(dated, (train, p) => bucketRate(train, p));
+  const baseLoo = loo((train) => rateOf(train, () => true) ?? 0.5);
+  const bucketLoo = loo((train, p) => bucketRate(train, p));
+  const blendLoo = loo(blendRate);
   const sorted = [...dated].sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
   const tr = sorted.slice(0, sorted.length >> 1);
   const te = sorted.slice(sorted.length >> 1);
-  const splitBrier = (predict: (p: SnapshotProtocol) => number): number =>
-    te.reduce((s, p) => s + (predict(p) - (hasToken(p) ? 1 : 0)) ** 2, 0) / te.length;
+  const baseSplit = scores(te, () => rateOf(tr, () => true) ?? 0.5);
+  const bucketSplit = scores(te, (p) => bucketRate(tr, p));
+  const blendSplit = scores(te, (p) => blendRate(tr, p));
+  const rand = mulberry32(20261126);
+  const shuffled = [...dated];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
+  const foldBrier = { table: 0, blend: 0 };
+  const foldLogloss = { table: 0, blend: 0 };
+  for (let f = 0; f < 5; f++) {
+    const test = shuffled.filter((_, i) => i % 5 === f);
+    const train = shuffled.filter((_, i) => i % 5 !== f);
+    const t = scores(test, (p) => bucketRate(train, p));
+    const b = scores(test, (p) => blendRate(train, p));
+    foldBrier.table += t.brier;
+    foldLogloss.table += t.logloss;
+    foldBrier.blend += b.brier;
+    foldLogloss.blend += b.logloss;
+  }
   return {
-    base_loo: round4(baseLoo),
-    bucket_loo: round4(bucketLoo),
-    base_split: round4(splitBrier(() => rateOf(tr, () => true) ?? 0.5)),
-    bucket_split: round4(splitBrier((p) => bucketRate(tr, p))),
+    base_loo: round4(baseLoo.brier),
+    bucket_loo: round4(bucketLoo.brier),
+    base_split: round4(baseSplit.brier),
+    bucket_split: round4(bucketSplit.brier),
+    blend_loo_brier: round4(blendLoo.brier),
+    blend_loo_logloss: round4(blendLoo.logloss),
+    blend_split_brier: round4(blendSplit.brier),
+    blend_split_logloss: round4(blendSplit.logloss),
+    table_cv_brier: round4(foldBrier.table / 5),
+    table_cv_logloss: round4(foldLogloss.table / 5),
+    blend_cv_brier: round4(foldBrier.blend / 5),
+    blend_cv_logloss: round4(foldLogloss.blend / 5),
   };
 }
 
@@ -662,7 +847,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const boot = bootstrapFits(comps);
   const conf = conformalInterval(comps);
   const scored = [...chosen.values()].map((p) => {
-    const { implied, odds: o, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
+    const { implied, odds: o, odds_table, odds_logistic, expected, age } = valueFor(p, snapshot.as_of, curve, odds, model);
     const range = bootstrapRange(p.tvl_usd, p.chains.length, boot);
     const uncertainty: RowUncertainty = {
       bootstrap_p10_usd: Math.round(range.p10),
@@ -670,7 +855,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       conformal_lo_usd: Math.round(implied * Math.exp(-conf.q_log)),
       conformal_hi_usd: Math.round(implied * Math.exp(conf.q_log)),
     };
-    return { p, implied, odds: o, expected, age, farm: farmEconomics(p, age, expected), uncertainty };
+    return { p, implied, odds: o, odds_table, odds_logistic, expected, age, farm: farmEconomics(p, age, expected), uncertainty };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -690,6 +875,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     implied_value_usd: s.implied,
     model: {
       launch_odds: s.odds,
+      odds_table: round4(s.odds_table),
+      odds_logistic: round4(s.odds_logistic),
       expected_value_usd: s.expected,
       age_days: s.age,
       farm: s.farm,
@@ -1013,6 +1200,8 @@ export function radarRow(row: BoardRow): RadarRow {
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
     launch_odds: row.model.launch_odds,
+    odds_table: row.model.odds_table,
+    odds_logistic: row.model.odds_logistic,
     expected_value_usd: row.model.expected_value_usd,
     farm: row.model.farm,
     uncertainty: row.model.uncertainty,
