@@ -1,6 +1,10 @@
 # Token Radar
 
-A token-launch radar for the make.fun bounty of the same name: read the sealed DefiLlama
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/nkjsy/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/nkjsy/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+Built for the [make.fun "Build the best token launch radar" bounty](https://make.fun/bounty/token-radar-01) ($1,325 in USDC).
 snapshot of every protocol, find the ones that still record no token and are not a wrapped,
 staked or bridged product of one that trades, rank them by what a launch would be worth, and
 hand in a dashboard showing the board, a detail view per protocol, and the steps to farm it.
